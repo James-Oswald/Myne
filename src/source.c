@@ -98,6 +98,7 @@ static const char *lean_environment(int kind) {
 typedef struct {
     Buf name, label, nl, formula, proof, plain;
     int annotated, capture, type;
+    HumanReviewStatus statement_review, proof_review;
 } LeanDoc;
 
 static void lean_doc_free(LeanDoc *doc) {
@@ -108,6 +109,11 @@ static void lean_doc_free(LeanDoc *doc) {
     free(doc->proof.s);
     free(doc->plain.s);
     memset(doc, 0, sizeof(*doc));
+}
+
+static int is_review_tag(const char *tag, size_t len) {
+    return (len == 15 && !memcmp(tag, "statementReview", 15)) ||
+           (len == 11 && !memcmp(tag, "proofReview", 11));
 }
 
 static int lean_doc_tag(const char *s, size_t n, const char **tag, size_t *tag_len,
@@ -139,7 +145,12 @@ static int lean_doc_tag(const char *s, size_t n, const char **tag, size_t *tag_l
           (len == 7 && !memcmp(s + begin, "formula", 7)) ||
           (len == 5 && !memcmp(s + begin, "proof", 5)) ||
           (len == 4 && !memcmp(s + begin, "type", 4)) ||
-          (len == 7 && !memcmp(s + begin, "capture", 7)))) {
+          (len == 7 && !memcmp(s + begin, "capture", 7)) ||
+          is_review_tag(s + begin, len))) {
+        return 0;
+    }
+    if (is_review_tag(s + begin, len) && i < n &&
+        !isspace((unsigned char)s[i]) && s[i] != ':') {
         return 0;
     }
     while (i < n && (s[i] == ' ' || s[i] == '\t' || s[i] == ':')) {
@@ -176,7 +187,23 @@ static size_t lean_doc_trimmed_len(const Buf *b) {
     return n;
 }
 
-static LeanDoc lean_doc_parse(const char *s, size_t n) {
+static void lean_doc_review_status(HumanReviewStatus *status, const char *tag,
+                                   const char *value, size_t len, const char *rel) {
+    while (len && isspace((unsigned char)value[len - 1])) len--;
+    if (*status != REVIEW_NOT_RECORDED) {
+        die("%s: duplicate @%s annotation", rel, tag);
+    } else if (len == sizeof("pending") - 1 && !memcmp(value, "pending", len)) {
+        *status = REVIEW_PENDING;
+    } else if (len == sizeof("reviewed") - 1 && !memcmp(value, "reviewed", len)) {
+        *status = REVIEW_REVIEWED;
+    } else if (len == sizeof("changes-requested") - 1 && !memcmp(value, "changes-requested", len)) {
+        *status = REVIEW_CHANGES_REQUESTED;
+    } else {
+        die("%s: @%s must be pending, reviewed, or changes-requested", rel, tag);
+    }
+}
+
+static LeanDoc lean_doc_parse(const char *s, size_t n, const char *rel) {
     LeanDoc doc = {0};
     Buf *field = &doc.plain;
     size_t i = 0;
@@ -189,7 +216,13 @@ static LeanDoc lean_doc_parse(const char *s, size_t n) {
         size_t tag_len = 0, value_start = 0;
         if (lean_doc_tag(s + i, end - i, &tag, &tag_len, &value_start)) {
             doc.annotated = 1;
-            if (tag_len == 4 && !memcmp(tag, "type", 4)) {
+            if (is_review_tag(tag, tag_len)) {
+                int statement = tag_len == 15;
+                lean_doc_review_status(statement ? &doc.statement_review : &doc.proof_review,
+                                       statement ? "statementReview" : "proofReview",
+                                       s + i + value_start, end - i - value_start, rel);
+                field = NULL;
+            } else if (tag_len == 4 && !memcmp(tag, "type", 4)) {
                 const char *value = s + i + value_start;
                 size_t value_len = end - i - value_start;
                 while (value_len && isspace((unsigned char)value[value_len - 1])) {
@@ -248,6 +281,12 @@ static int lean_doc_kind(const LeanDoc *doc, const char *code, size_t n) {
         return doc->type;
     }
     return kind == LEAN_CODE && doc->proof.n ? LEAN_THEOREM : kind;
+}
+
+static void lean_doc_validate_review(const LeanDoc *doc, int kind, const char *rel) {
+    if ((doc->statement_review || doc->proof_review) && kind < LEAN_LEMMA) {
+        die("%s: human review tags require a theorem, lemma, or corollary block", rel);
+    }
 }
 
 static void lean_doc_body(Buf *b, LeanDoc *doc, int for_tex) {
@@ -361,6 +400,8 @@ static void segment(int kind, const char *s, size_t n) {
     target[*count].file = -1;
     target[*count].capture = 0;
     target[*count].declaration_kind = LEAN_CODE;
+    target[*count].statement_review = REVIEW_NOT_RECORDED;
+    target[*count].proof_review = REVIEW_NOT_RECORDED;
     target[(*count)++].s = slice(s, n);
 }
 
@@ -599,15 +640,17 @@ void flatten(int id, int depth) {
             while (begin < n && isspace((unsigned char)s[begin])) {
                 begin++;
             }
-            LeanDoc doc = lean_doc_parse(s + start, j - start);
+            LeanDoc doc = lean_doc_parse(s + start, j - start, f->rel);
             char *hover_name = doc.name.n ? slice(doc.name.s, lean_doc_trimmed_len(&doc.name)) : NULL;
             char *hover_nl = doc.nl.n ? slice(doc.nl.s, lean_doc_trimmed_len(&doc.nl)) : NULL;
             char *hover_formula = doc.formula.n ? slice(doc.formula.s, lean_doc_trimmed_len(&doc.formula)) : NULL;
             LeanCodeEnd boundary = lean_code_end(s, n, begin, doc.capture, f->rel);
             code_end = boundary.end;
             resume = boundary.next;
+            int declaration = code_end > begin ?
+                lean_doc_kind(&doc, s + begin, code_end - begin) : LEAN_CODE;
+            lean_doc_validate_review(&doc, declaration, f->rel);
             if (code_end > begin) {
-                int declaration = lean_doc_kind(&doc, s + begin, code_end - begin);
                 const char *kind_name = lean_kind_name(declaration);
                 Buf label = {0};
                 add(&label, kind_name);
@@ -622,6 +665,8 @@ void flatten(int id, int depth) {
                                                  : &segs[nsegs - 1];
                 box->raw_name = lean_syntactic_name(s + begin, code_end - begin);
                 box->capture = doc.capture;
+                box->statement_review = doc.statement_review;
+                box->proof_review = doc.proof_review;
                 if (doc.label.n) {
                     box->label = slice(doc.label.s, lean_doc_trimmed_len(&doc.label));
                 }
@@ -1036,11 +1081,13 @@ static void translate_lean(File *f, int isroot) {
                 i++;
             }
             size_t begin = i;
-            LeanDoc doc = lean_doc_parse(s + start, j - start);
+            LeanDoc doc = lean_doc_parse(s + start, j - start, f->rel);
             LeanCodeEnd boundary = lean_code_end(s, n, i, doc.capture, f->rel);
             i = boundary.next;
+            int declaration = boundary.end > begin ?
+                lean_doc_kind(&doc, s + begin, boundary.end - begin) : LEAN_CODE;
+            lean_doc_validate_review(&doc, declaration, f->rel);
             if (boundary.end > begin) {
-                int declaration = lean_doc_kind(&doc, s + begin, boundary.end - begin);
                 const char *environment = lean_environment(declaration);
                 if (environment) {
                     add(out, "\n\\begin{");

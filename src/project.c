@@ -709,6 +709,10 @@ void load_config(const char *path) {
             if (!config_bool(value, &web_table_of_contents)) {
                 die("tableOfContents must be true or false");
             }
+        } else if (!strcmp(key, "showHumanReview")) {
+            if (!config_bool(value, &web_show_human_review)) {
+                die("showHumanReview must be true or false");
+            }
         } else if (!strcmp(key, "pageHeading")) {
             page_heading = unquote(value);
         } else if (!strcmp(key, "dependencyGraph")) {

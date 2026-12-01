@@ -107,6 +107,7 @@ To use Myne from the command line, you can run `myne` command. The command will 
 - `[web]` : Starts the web rendering options table.
 - `[web].style` : Specifies a CSS style file to be used for web output. This allows customizing the appearance of the generated HTML. Built in styles are specified without the extension, while custom styles should include a path with `.css`.
 - `[web].pageHeading` : The deepest heading level that starts a new web page. Supports `part`, `chapter`, `section`, `subsection`, and `subsubsection`; defaults to `section`. The selected level and higher-level headings each start pages.
+- `[web].showHumanReview` : Show statement/proof status badges where [human review tags](docs/human-review.md) are used. Defaults to `true`; set to `false` for public output without review badges.
 - `[web].tableOfContents` : Show a contents list on the title page and links to immediate child pages on section pages. Defaults to `true`; set to `false` to hide the lists.
 - `[web].darkModeToggle` : Set to `false` to hide the light/dark theme slider. It is shown at the bottom right by default, and the visitor's choice is shared across generated pages and saved in the browser.
 - `[web.references].publicationVenue` : Include publication venues in web references. Defaults to `true`. Myne uses the first available BibTeX field among `venue`, `journal`, `booktitle`, and `publisher`.
@@ -222,6 +223,8 @@ If the root file is a latex file, it should contain a document class command wit
 ## Annotated Lean declarations
 
 Attached Lean doc comments accept `@name`, `@label`, `@nl`, `@formula`, `@proof`, and `@type` fields. `@name` supplies the declaration title; `@label` supplies a stable reference key; `@nl` supplies its natural-language statement and is the default prose field; `@formula` supplies a display formula; and `@proof` supplies a natural-language proof. The Lean keyword determines the statement type, even when `@proof` is present. For unclassified declarations, `@proof` defaults to theorem. Use `@type def`, `@type theorem`, `@type lemma`, or `@type corollary` on its own line to override the inferred type in HTML and TeX. Fields begin on their own line and continue until the next field. See `examples/annotations/main.lean` for a complete example.
+
+For collaborative drafts, use `@statementReview` and `@proofReview` to record separate review statuses on theorem-like declarations. See the [human review guide](docs/human-review.md) for values, publishing controls, and how to reset the tags after edits.
 
 Use `\label{key}` on a numbered heading or inside a declaration, then `\ref{key}` for its number or `\cref{key}` for its type and number in the web view and TeX. Documented Lean declarations can also be referenced by their source names, such as `\ref{TM.Tape.NextInput_wf}`, without `@label`. A captured block accepts the name of any declaration it contains; Myne warns when such a name is referenced because `@label` is more stable for the block. TeX output automatically imports `cleveref` when `\cref` is used.
 

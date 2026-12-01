@@ -1404,6 +1404,30 @@ static char *replace_map(const char *s) {
     return current;
 }
 
+static void human_review_badge(Buf *b, int statement, HumanReviewStatus status) {
+    const char *values[] = {"not-recorded", "pending", "reviewed", "changes-requested"};
+    const char *labels[] = {"Not recorded", "Pending", "Reviewed", "Changes requested"};
+    add(b, "<span class=human-review-badge data-review-component=\"");
+    add(b, statement ? "statement" : "proof");
+    add(b, "\" data-review-status=\"");
+    add(b, values[status]);
+    add(b, "\">");
+    add(b, statement ? "Statement review: " : "Proof review: ");
+    add(b, labels[status]);
+    add(b, "</span>");
+}
+
+static void human_review_html(Buf *b, const Segment *segment) {
+    if (!web_show_human_review || !(segment->statement_review || segment->proof_review)) return;
+    add(b, "<span class=human-review>");
+    if (segment->capture) {
+        add(b, "<span class=human-review-scope>Review applies to the first declaration only.</span>");
+    }
+    human_review_badge(b, 1, segment->statement_review);
+    human_review_badge(b, 0, segment->proof_review);
+    add(b, "</span>");
+}
+
 int render_html_document(void) {
     reset_html_refs();
     new_page("Introduction", 0, NULL);
@@ -1481,6 +1505,7 @@ int render_html_document(void) {
                 escape_latex_refs(&pages[current].body, title, 1);
             }
             free(number.s);
+            human_review_html(&pages[current].body, &segs[i]);
             add(&pages[current].body, "</header><div class=\"lean-doc\">");
         } else if (segs[i].kind == SEG_CODE) {
             add(&pages[current].body, "</div>");

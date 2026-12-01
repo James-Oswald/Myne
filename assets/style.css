@@ -508,3 +508,23 @@ body[data-style=hutter] .lean-code { background: transparent; }
 .dependency-link:is(.is-dependency, .is-active) .dependency-name { fill: var(--highlight-text); font-weight: 800; }
 .dependency-link:is(.is-dependency, .is-active) .dependency-kind { fill: var(--highlight-kind); }
 :root[data-theme=dark] .dependency-link:is(.is-dependency, .is-active) .dependency-node rect { filter: drop-shadow(0 0 6px var(--highlight-glow)); }
+
+.human-review {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem 0.5rem;
+    margin-top: 0.45rem;
+}
+.human-review-badge {
+    display: inline-block;
+    padding: 0.12rem 0.45rem;
+    border: 1px solid currentColor;
+    border-radius: 0.3rem;
+    font-size: 0.78rem;
+}
+
+.human-review-scope {
+    flex-basis: 100%;
+    font-size: 0.78rem;
+    font-weight: 500;
+}
