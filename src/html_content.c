@@ -1212,13 +1212,71 @@ static void text_html(const char *s) {
 }
 
 
-static void code_html(const char *s, int segment) {
-    while (isspace((unsigned char)*s)) {
-        s++;
+typedef struct {
+    int file;
+    size_t origin, end, first;
+    const char *type, *goals;
+} CodeHover;
+
+static void code_text(Buf *b, const char *s, size_t start, size_t end,
+                      const char *syntax_class, CodeHover *hover) {
+    for (size_t i = start; i < end;) {
+        const char *type = NULL, *goals = NULL;
+        size_t next = end;
+        if (hover->file >= 0) {
+            next = lean_hover_pick(hover->file, hover->end, hover->origin + i,
+                                   hover->origin + end, &hover->first, &type, &goals)
+                       - hover->origin;
+            if ((type || goals) && (type != hover->type || goals != hover->goals ||
+                                    s[i] == '\n' || s[i] == '\r')) {
+                size_t p = i;
+                while (p < next && isspace((unsigned char)s[p])) p++;
+                if (p == next) type = goals = NULL;
+            }
+        }
+        if (type != hover->type || goals != hover->goals) {
+            if (hover->type || hover->goals) add(b, "</span>");
+            if (type || goals) {
+                add(b, "<span class=lean-hint tabindex=\"0\"");
+                if (type) {
+                    add(b, " data-lean-type=\"");
+                    escape(b, type);
+                    ch(b, '"');
+                }
+                if (goals) {
+                    add(b, " data-lean-goals=\"");
+                    escape(b, goals);
+                    ch(b, '"');
+                }
+                ch(b, '>');
+            }
+            hover->type = type;
+            hover->goals = goals;
+        }
+        if (syntax_class) {
+            add(b, "<span class=");
+            add(b, syntax_class);
+            ch(b, '>');
+        }
+        escape_n(b, s + i, next - i);
+        if (syntax_class) add(b, "</span>");
+        i = next;
     }
+}
+
+static void code_html(const char *s, int segment) {
+    CodeHover hover = {.file = -1};
+    const char *untrimmed = s;
+    while (isspace((unsigned char)*s)) s++;
     Buf *b = &pages[current].body;
     add(b, "<pre class=\"lean-code\"><code>");
     size_t n = strlen(s);
+    if (lean_hover_enabled && segs[segment].file >= 0) {
+        hover.file = segs[segment].file;
+        hover.origin = segs[segment].source_offset + (size_t)(s - untrimmed);
+        hover.end = hover.origin + n;
+        hover.first = lean_hover_start(hover.file, hover.origin);
+    }
     for (size_t i = 0; i < n;) {
         for (int j = 0; j < ndependency_nodes; j++) {
             if (dependency_nodes[j].segment == segment && dependency_nodes[j].offset == i) {
@@ -1229,54 +1287,26 @@ static void code_html(const char *s, int segment) {
                 add(b, "\"></span>");
             }
         }
-        if (i + 1 < n && s[i] == '-' && s[i + 1] == '-') {
-            size_t j = i;
-            while (j < n && s[j] != '\n') {
-                j++;
-            }
-            add(b, "<span class=comment>");
-            escape_n(b, s + i, j - i);
-            add(b, "</span>");
-            i = j;
+        size_t j = i + 1;
+        const char *syntax_class = NULL;
+        if (j < n && s[i] == '-' && s[j] == '-') {
+            while (j < n && s[j] != '\n') j++;
+            syntax_class = "comment";
         } else if (s[i] == '"') {
-            size_t j = i + 1;
-            while (j < n && (s[j] != '"' || s[j - 1] == '\\')) {
-                j++;
-            }
-            if (j < n) {
-                j++;
-            }
-            add(b, "<span class=str>");
-            escape_n(b, s + i, j - i);
-            add(b, "</span>");
-            i = j;
+            while (j < n && (s[j] != '"' || s[j - 1] == '\\')) j++;
+            if (j < n) j++;
+            syntax_class = "str";
         } else if (isalpha((unsigned char)s[i]) || s[i] == '_') {
-            size_t j = i + 1;
-            while (j < n && (isalnum((unsigned char)s[j]) || s[j] == '_')) {
-                j++;
-            }
-            if (keyword(s + i, j - i)) {
-                add(b, "<span class=kw>");
-            }
-            escape_n(b, s + i, j - i);
-            if (keyword(s + i, j - i)) {
-                add(b, "</span>");
-            }
-            i = j;
+            while (j < n && (isalnum((unsigned char)s[j]) || s[j] == '_')) j++;
+            if (keyword(s + i, j - i)) syntax_class = "kw";
         } else if (isdigit((unsigned char)s[i])) {
-            size_t j = i + 1;
-            while (j < n && isdigit((unsigned char)s[j])) {
-                j++;
-            }
-            add(b, "<span class=num>");
-            escape_n(b, s + i, j - i);
-            add(b, "</span>");
-            i = j;
-        } else {
-            escape_n(b, s + i, 1);
-            i++;
+            while (j < n && isdigit((unsigned char)s[j])) j++;
+            syntax_class = "num";
         }
+        code_text(b, s, i, j, syntax_class, &hover);
+        i = j;
     }
+    if (hover.type || hover.goals) add(b, "</span>");
     add(b, "</code></pre>");
 }
 

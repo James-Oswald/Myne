@@ -18,13 +18,18 @@ MYNE := bin/myne
 endif
 BIN_DIR := bin
 SOURCES := src/myne.c src/state.c src/project.c src/source.c src/dependencies.c \
-           src/html_content.c src/html_output.c src/tex.c src/assets.c src/server.c
+           src/lean_hover.c src/html_content.c src/html_output.c src/tex.c src/assets.c src/server.c
 OBJECTS := $(patsubst src/%.c,$(BIN_DIR)/%.o,$(SOURCES))
 
 all: $(MYNE)
 
 src/app_assets.inc: assets/style.css assets/runtime.js tools/embed_app.py
 	python3 tools/embed_app.py
+
+src/lean_hover.inc: tools/lean_hover.lean tools/embed_lean_hover.py
+	python3 tools/embed_lean_hover.py
+
+$(BIN_DIR)/dependencies.o: src/lean_hover.inc
 
 src/katex_assets.inc: tools/embed_katex.py
 	python3 tools/embed_katex.py
@@ -56,7 +61,7 @@ showcase-pdf: $(MYNE)
 	./$(MYNE) -i examples/showcase -f both --pdf
 
 clean:
-	rm -rf $(BIN_DIR) src/app_assets.inc src/katex_assets.inc
+	rm -rf $(BIN_DIR) src/app_assets.inc src/katex_assets.inc src/lean_hover.inc
 	rm -f myne myne.exe src/*.o
 
 .PHONY: all pdfs basic-pdf annotations-pdf thesis-pdf showcase-pdf clean

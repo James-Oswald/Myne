@@ -1,4 +1,69 @@
 document.addEventListener('DOMContentLoaded',()=>{
+  if(document.querySelector('.lean-hint')){
+    const tooltip=document.createElement('div');
+    tooltip.id='myne-lean-tooltip';
+    tooltip.className='lean-tooltip';
+    tooltip.setAttribute('role','tooltip');
+    tooltip.hidden=true;
+    document.body.append(tooltip);
+    let active=null, hideTimer=0;
+    const hint=element=>element instanceof Element?element.closest('.lean-hint'):null;
+    const hide=()=>{
+      clearTimeout(hideTimer);
+      if(active)active.removeAttribute('aria-describedby');
+      active=null;
+      tooltip.hidden=true;
+    };
+    const place=()=>{
+      if(!active)return;
+      const anchor=active.getBoundingClientRect();
+      const edge=8;
+      if(anchor.bottom<0||anchor.top>window.innerHeight||!active.getClientRects().length){
+        hide();
+        return;
+      }
+      tooltip.style.left=Math.max(edge,Math.min(anchor.left,window.innerWidth-tooltip.offsetWidth-edge))+'px';
+      const above=anchor.top-tooltip.offsetHeight-edge;
+      tooltip.style.top=Math.max(edge,above>=edge?above:Math.min(anchor.bottom+edge,
+        window.innerHeight-tooltip.offsetHeight-edge))+'px';
+    };
+    const show=target=>{
+      clearTimeout(hideTimer);
+      if(active===target)return;
+      if(active)active.removeAttribute('aria-describedby');
+      active=target;
+      tooltip.replaceChildren();
+      for(const [label,value] of [['Type',target.dataset.leanType],['Goals after tactic',target.dataset.leanGoals]]){
+        if(!value)continue;
+        const title=document.createElement('strong');
+        title.textContent=label;
+        const text=document.createElement('div');
+        text.textContent=value.trim();
+        tooltip.append(title,text);
+      }
+      target.setAttribute('aria-describedby',tooltip.id);
+      tooltip.hidden=false;
+      place();
+    };
+    const hideSoon=()=>{clearTimeout(hideTimer);hideTimer=setTimeout(hide,160);};
+    document.addEventListener('pointerover',event=>{
+      const target=hint(event.target);
+      if(target&&hint(event.relatedTarget)!==target)show(target);
+    });
+    document.addEventListener('pointerout',event=>{
+      const target=hint(event.target);
+      if(target===active&&target&&hint(event.relatedTarget)!==target&&document.activeElement!==target)hideSoon();
+    });
+    tooltip.addEventListener('pointerenter',()=>clearTimeout(hideTimer));
+    tooltip.addEventListener('pointerleave',()=>{
+      if(active!==document.activeElement)hideSoon();
+    });
+    document.addEventListener('focusin',event=>{const target=hint(event.target);if(target)show(target);});
+    document.addEventListener('focusout',event=>{if(hint(event.target)===active)hide();});
+    document.addEventListener('keydown',event=>{if(event.key==='Escape'&&active)hide();});
+    document.addEventListener('scroll',place,true);
+    window.addEventListener('resize',place);
+  }
   const codeVisibilityToggle=document.querySelector('.code-visibility-toggle');
   if(codeVisibilityToggle){
     const applyLeanCodeVisibility=hidden=>{
