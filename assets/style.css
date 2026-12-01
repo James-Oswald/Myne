@@ -508,3 +508,29 @@ body[data-style=hutter] .lean-code { background: transparent; }
 .dependency-link:is(.is-dependency, .is-active) .dependency-name { fill: var(--highlight-text); font-weight: 800; }
 .dependency-link:is(.is-dependency, .is-active) .dependency-kind { fill: var(--highlight-kind); }
 :root[data-theme=dark] .dependency-link:is(.is-dependency, .is-active) .dependency-node rect { filter: drop-shadow(0 0 6px var(--highlight-glow)); }
+
+.lean-hint { text-decoration: underline dotted; text-underline-offset: 0.16em; }
+.lean-hint:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.lean-tooltip {
+    position: fixed;
+    z-index: 40;
+    max-width: min(36rem, calc(100vw - 16px));
+    max-height: 45vh;
+    overflow: auto;
+    padding: 0.65rem 0.8rem;
+    border: 1px solid #aab8c9;
+    border-radius: 0.4rem;
+    box-shadow: 0 3px 12px #10203040;
+    background: #fff;
+    color: #202d3d;
+    font: 0.85rem/1.45 ui-monospace, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.lean-tooltip[hidden] { display: none; }
+.lean-tooltip strong:not(:first-child) { display: block; margin-top: 0.5rem; }
+:root[data-theme=dark] .lean-tooltip {
+    border-color: #526478;
+    background: #202832;
+    color: #e2eaf4;
+}
