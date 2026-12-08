@@ -21,7 +21,7 @@ cd examples/basic
 
 To render and compile all example projects, run `make pdfs` from the repository root. `examples/thesis` keeps the RPI TeX root, class, and command mappings while filling its chapters with excerpts from the separate Thesis repository. `examples/showcase` demonstrates the authoring features together.
 
-Generated pages are under `out/html/`, and compile-ready TeX plus local assets are under `out/tex/`. `-f html`, `-f tex`, or `-f both` selects which directory is generated. `--watch` rebuilds on source and asset changes. `--serve` implies watch mode and serves HTML at `http://127.0.0.1:8000/`, with automatic browser refresh. Serving honors the manifest's format: with `format = "both"`, Myne runs `latexmk` after each build, puts the PDF beside the generated TeX root, and serves it through the PDF link. `latexmk` must be on `PATH`; compilation failures are reported and leave the last successful site and PDF in place. Use `-f html --serve` for HTML-only previews or `--port N` to change the port. Pass `--pdf` to compile the PDF in a one-shot TeX or combined build.
+Generated pages are under `out/html/`, and compile-ready TeX plus local assets are under `out/tex/`. `-f html`, `-f tex`, or `-f both` selects which directory is generated. `--watch` rebuilds on source and asset changes. `--serve` implies watch mode and serves HTML at `http://127.0.0.1:8000/`, with automatic browser refresh. Serving honors the manifest's format: with `format = "both"`, Myne runs `latexmk` after each build, puts the PDF beside the generated TeX root, and serves it through the PDF link. `latexmk` must be on `PATH`; compilation failures are reported; successful HTML output may still refresh, while the last successful TeX/PDF output is preserved. Use `-f html --serve` for HTML-only previews or `--port N` to change the port. Pass `--pdf` to compile the PDF in a one-shot TeX or combined build.
 
 Run `myne [-i root|project-directory] [-f html|tex|both] [-o outputDir] [-s plain|verso|hutter|custom.css] [--config file] [--elaborated-deps] [--lean-hover] [--pdf] [--watch] [--serve] [--port N]`. The root and custom CSS paths are relative to the manifest directory. `bibliography` accepts a `.bib` path or an array of paths. Web options belong under `[web]`; reference-specific options belong under `[web.references]`. `pageHeading` controls the deepest heading level that starts a web page and defaults to `section`. Web contents lists are enabled by default: the title page links to top-level pages, and section pages link to their immediate child pages. Set `tableOfContents = false` to hide them. LaTeX `\title` and `\author` commands appear on the web title page, followed by an `abstract` environment under an Abstract heading. References use their own top-level web page in multipage documents and remain inline in single-page documents. Publication venues are included by default. Editors are included by default only for entries without authors, where they act as the primary contributors. The contents list appears after the page's other content. The persistent light/dark slider appears at the bottom right by default; set `darkModeToggle = false` under `[web]` to hide it. `commandMap` performs literal replacements for HTML rendering only. Normal builds process Lean source text without invoking the Lean elaborator. For HTML, unsupported LaTeX commands and their braced arguments are omitted.
 
@@ -89,6 +89,24 @@ The [Myne KaTeX Preview extension](vscode-extension/README.md) opens a live side
 For a Lean `/-- ... -/` comment attached to a `def`, `lemma`, `theorem`, `corollary`, or `instance`, HTML places the comment and highlighted declaration inside one box. Instances are treated as theorems by default. TeX emits the comment in an AMS `definition`, `lemma`, `theorem`, or `corollary` environment and omits the Lean source. Module comments (`/-! ... -/`) remain document prose.
 
 When generating TeX from Lean documentation, Myne translates common Unicode math symbols inside `$...$`, `$$...$$`, `\(...\)`, and `\[...\]` into LaTeX commands. This includes Greek letters, operators, relations, arrows, set symbols, and common superscripts and subscripts; Unicode outside math delimiters is preserved.
+
+## Development and tests
+
+From the repository root:
+
+```sh
+git submodule update --init --recursive
+make CC=cc
+python3 -m unittest discover -s tests -v
+```
+
+The end-to-end suite exercises actual CLI builds, mixed Lean/TeX inputs,
+HTML/reference rendering and watch/serve. Node.js, Lean 4 and
+`latexmk` with a working TeX Live installation enable the corresponding
+optional tests; the suite reports skipped tests explicitly. For full
+verification, install all three and confirm none are skipped.
+The CI workflow runs the integration suite and separately checks the
+composite GitHub Action's PDF publication path.
 
 ## Usage / Features
 
@@ -162,8 +180,7 @@ Myne should provide a watch and serve mode that automatically rebuilds and serve
 
 ### Dependency Visualization
 
-[FUTURE FEATURE, DO NOT IMPLEMENT YET]
-Eventually Myne should provide [lean-atlas](https://github.com/NyxFoundation/lean-atlas) like support for dependency visualization. 
+Myne includes a declaration dependency visualization. The default `basic` graph matches names in source text; it is fast but approximate, particularly for ambiguous names, notation and tactic-generated references. Use `[web].dependencyGraph = "elaborated"` or `--elaborated-deps` to request Lean's elaborated declaration dependencies instead. The latter requires a compatible Lean toolchain (and Lake dependencies for Lake projects), and errors are reported rather than silently falling back. Neither mode replaces Lean's proof checking.
 
 ### Type and Proof State Information
 

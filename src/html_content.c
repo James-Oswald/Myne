@@ -270,12 +270,17 @@ void load_bibliographies(int file_limit) {
     }
     for (int i = 0; i < file_limit; i++) {
         const char *s = files[i].data;
-        size_t n = strlen(s);
-        for (size_t j = 0; j + 13 < n; j++) {
-            if (!strncmp(s + j, "\\bibliography", 13)) {
-                size_t p = j + 13;
+        size_t n = strlen(s), cursor = 0, start, limit;
+        while (document_text_next(&files[i], n, &cursor, &start, &limit)) {
+            for (size_t j = start; j < limit;) {
+                if (s[j] == '%' && !tex_is_escaped(s, j)) {
+                    while (j < limit && s[j] != '\n') j++;
+                    continue;
+                }
+                size_t end;
                 char *a = NULL;
-                if (!arg_at(s, n, &p, &a)) {
+                if (!bibliography_at(s, limit, j, &end, &a)) {
+                    j++;
                     continue;
                 }
                 char *one = strtok(a, ",");
@@ -283,9 +288,7 @@ void load_bibliographies(int file_limit) {
                     char *ref = trim(one);
                     Buf b = {0};
                     add(&b, ref);
-                    if (!ends(ref, ".bib")) {
-                        add(&b, ".bib");
-                    }
+                    if (!ends(ref, ".bib")) add(&b, ".bib");
                     char *path = path_from(files[i].rel, b.s), *rel = project_rel(path);
                     if (rel && access(path, R_OK) == 0) {
                         parse_bib(rel);
@@ -298,7 +301,7 @@ void load_bibliographies(int file_limit) {
                     one = strtok(NULL, ",");
                 }
                 free(a);
-                j = p - 1;
+                j = end;
             }
         }
     }
@@ -1152,7 +1155,7 @@ static void text_html(const char *s) {
                             int toc_heading = web_table_of_contents &&
                                               type == pages[current].heading + 1;
                             int toc_id = ++pages[current].toc_count;
-                            char tag[32];
+                            char tag[64];
                             int level = type - page_heading_level + 1;
                             if (level < 2) {
                                 level = 2;

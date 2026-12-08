@@ -120,7 +120,15 @@ int asset(const char *s) {
     return 0;
 }
 
-/* Copy local assets without following symlinked directories. */
+/* Copy local assets only to requested outputs, without following symlinked directories. */
+static int copy_asset_to(const char *path, const char *dest, const char *rel) {
+    if (!dest) return 0;
+    char *target = join(dest, rel);
+    int result = copy_file(path, target);
+    free(target);
+    return result;
+}
+
 void project_assets(const char *rel, const char *html, const char *tex, int depth) {
     if (depth > 32) {
         return;
@@ -141,21 +149,15 @@ void project_assets(const char *rel, const char *html, const char *tex, int dept
 #ifdef _WIN32
                 && !is_reparse_point(path)
 #endif
-                && S_ISDIR(st.st_mode)) {
-                if (strncmp(path, output, strlen(output)) && strcmp(e->d_name, "vendor")) {
-                    project_assets(child, html, tex, depth + 1);
+            ) {
+                if (S_ISDIR(st.st_mode)) {
+                    if (strcmp(path, output) && strcmp(e->d_name, "vendor")) {
+                        project_assets(child, html, tex, depth + 1);
+                    }
+                } else if (S_ISREG(st.st_mode) && asset(child)) {
+                    if (copy_asset_to(path, html, child) || copy_asset_to(path, tex, child))
+                        die("cannot copy asset %s", child);
                 }
-            } else if (!lstat(path, &st)
-#ifdef _WIN32
-                       && !is_reparse_point(path)
-#endif
-                       && S_ISREG(st.st_mode) && asset(child)) {
-                char *a = join(html, child), *b = join(tex, child);
-                if (copy_file(path, a) || copy_file(path, b)) {
-                    die("cannot copy asset %s", child);
-                }
-                free(a);
-                free(b);
             }
             free(child);
             free(path);

@@ -41,24 +41,39 @@ runs:
   using: composite
   steps:
     - name: Check out Myne source
+      id: source
       shell: bash
       env:
         MYNE_REF: ${{ github.action_ref || 'main' }}
       run: |
         set -euo pipefail
-        source_dir="$RUNNER_TEMP/myne-source"
-        git clone --depth 1 --recurse-submodules --shallow-submodules \
-          --branch "$MYNE_REF" \
-          https://github.com/James-Oswald/Myne.git "$source_dir"
+        # A local action must test the checked-out revision, not main.
+        # Remote actions are downloaded without their git submodules.
+        action_repo="$(realpath "$GITHUB_ACTION_PATH/../../..")"
+        workspace="$(realpath "$GITHUB_WORKSPACE")"
+        if [[ "$action_repo" == "$workspace" && -f "$action_repo/Makefile" ]]; then
+          source_dir="$action_repo"
+        else
+          source_dir="$(mktemp -d "$RUNNER_TEMP/myne-source.XXXXXX")"
+          git -C "$source_dir" init -q
+          git -C "$source_dir" remote add origin https://github.com/James-Oswald/Myne.git
+          git -C "$source_dir" fetch --depth 1 origin "$MYNE_REF"
+          git -C "$source_dir" checkout --detach FETCH_HEAD
+        fi
+        git -C "$source_dir" submodule update --init --recursive --depth 1
+        echo "source-directory=$source_dir" >> "$GITHUB_OUTPUT"
 
     - name: Compile Myne
       shell: bash
-      run: make -C "$RUNNER_TEMP/myne-source" CC=cc
+      env:
+        MYNE_SOURCE: ${{ steps.source.outputs.source-directory }}
+      run: make -C "$MYNE_SOURCE" CC=cc
 
     - name: Build HTML and optional TeX
       id: build
       shell: bash
       env:
+        MYNE_SOURCE: ${{ steps.source.outputs.source-directory }}
         PROJECT_DIRECTORY: ${{ inputs.project-directory }}
         CONFIG_FILE: ${{ inputs.config-file }}
         OUTPUT_DIRECTORY: ${{ inputs.output-directory }}
@@ -98,7 +113,7 @@ runs:
           extra_args+=(--elaborated-deps)
         fi
 
-        "$RUNNER_TEMP/myne-source/bin/myne" \
+        "$MYNE_SOURCE/bin/myne" \
           -i "$project_dir" \
           -f "$format" \
           -o "$output_dir" \

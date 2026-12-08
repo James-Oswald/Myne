@@ -3,8 +3,13 @@
 
 #ifndef _WIN32
 #define _DARWIN_C_SOURCE
+#ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #define _XOPEN_SOURCE 700
+#endif
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700
+#endif
 #endif
 #include <ctype.h>
 #include <dirent.h>
@@ -138,8 +143,8 @@ extern DependencyNode dependency_nodes[MAX_SEGS];
 extern int ndependency_nodes;
 extern LeanDependencyDecl *lean_dependency_decls;
 extern int nlean_dependency_decls, lean_dependency_cap;
-extern unsigned char *elaborated_edges;
-extern int elaborated_edge_width, elaborated_dependency_graph, lean_hover_enabled;
+extern unsigned char *dependency_edge_cache;
+extern int dependency_edge_width, elaborated_dependency_graph, lean_hover_enabled;
 extern Bib bibs[MAX_BIB];
 extern int nbibs, ncites;
 extern Mapping maps[64];
@@ -197,6 +202,12 @@ int gather(const char *rel, int for_tex);
 int graphic_at(const char *s, size_t n, size_t i, size_t *end, char **arg);
 const char *heading_name(int type);
 int tex_reference_at(const char *s, size_t n, size_t i, size_t *end, char **arg);
+int tex_is_escaped(const char *s, size_t i);
+int bibliography_at(const char *s, size_t n, size_t i, size_t *end, char **arg);
+int lean_doc_at(const char *s, size_t n, size_t i);
+size_t lean_doc_close(const char *s, size_t n, size_t i);
+size_t lean_skip_non_doc(const char *s, size_t n, size_t i);
+int document_text_next(const File *f, size_t n, size_t *cursor, size_t *start, size_t *end);
 int include_at(const char *s, size_t n, size_t i, size_t *end, char **arg);
 char *join(const char *a, const char *b);
 int keyword(const char *s, size_t n);
