@@ -477,48 +477,82 @@ void dependency_elaborate(void) {
     }
 }
 
+/* Both graph modes share the cached matrix, indexed by the original graph IDs.
+ * Compaction changes array positions but not graph IDs. The storage is released
+ * by clear_project, including on watch-mode rebuilds. */
 int dependency_edge(int from, int to) {
     if (from == to) return 0;
-    if (elaborated_dependency_graph)
+    if (elaborated_edges)
         return elaborated_edges[(size_t)dependency_nodes[from].graph_id * elaborated_edge_width +
                                 dependency_nodes[to].graph_id];
     return dependency_uses(dependency_nodes[from].source, dependency_nodes[to].name);
 }
 
-void dependency_prune(void) {
-    for (;;) {
-        int dependents[MAX_SEGS] = {0};
-        for (int i = 0; i < ndependency_nodes; i++) {
-            for (int j = 0; j < ndependency_nodes; j++) {
-                if (dependency_edge(i, j)) {
-                    dependents[j]++;
-                }
+static void dependency_cache_basic(void) {
+    if (!ndependency_nodes || elaborated_edges || elaborated_dependency_graph) return;
+    elaborated_edge_width = ndependency_nodes;
+    elaborated_edges = calloc((size_t)ndependency_nodes * ndependency_nodes, 1);
+    if (!elaborated_edges) exit(2);
+    for (int i = 0; i < ndependency_nodes; i++) {
+        for (int j = 0; j < ndependency_nodes; j++) {
+            if (i != j && dependency_uses(dependency_nodes[i].source, dependency_nodes[j].name)) {
+                elaborated_edges[(size_t)i * elaborated_edge_width + j] = 1;
             }
         }
-        int removed = 0, kept = 0;
-        for (int i = 0; i < ndependency_nodes; i++) {
-            DependencyNode *node = &dependency_nodes[i];
-            if (node->kind == LEAN_DEF && dependents[i] == 0) {
-                free(node->name);
-                free(node->source);
-                free(node->slug);
-                free(node->doc_name);
-                free(node->doc_nl);
-                free(node->doc_formula);
-                free(node->resolved_name);
-                memset(node, 0, sizeof(*node));
-                removed++;
-                continue;
-            }
-            if (kept != i) {
-                dependency_nodes[kept] = *node;
-                memset(node, 0, sizeof(*node));
-            }
-            kept++;
-        }
-        ndependency_nodes = kept;
-        if (!removed) break;
     }
+}
+
+void dependency_prune(void) {
+    if (!ndependency_nodes) return;
+    dependency_cache_basic();
+
+    /* Count each edge once. Removing a definition can make its dependencies
+     * unreferenced; process just those definitions next rather than repeatedly
+     * searching the source or rescanning the entire graph. Cycles and
+     * theorem-like nodes are retained, exactly as in the old iterative prune. */
+    int dependents[MAX_SEGS] = {0}, queue[MAX_SEGS];
+    unsigned char removed[MAX_SEGS] = {0};
+    for (int i = 0; i < ndependency_nodes; i++) {
+        for (int j = 0; j < ndependency_nodes; j++) {
+            if (dependency_edge(i, j)) dependents[j]++;
+        }
+    }
+    int head = 0, tail = 0;
+    for (int i = 0; i < ndependency_nodes; i++) {
+        if (dependency_nodes[i].kind == LEAN_DEF && dependents[i] == 0)
+            queue[tail++] = i;
+    }
+    while (head < tail) {
+        int i = queue[head++];
+        removed[i] = 1;
+        for (int j = 0; j < ndependency_nodes; j++) {
+            if (!dependency_edge(i, j)) continue;
+            if (--dependents[j] == 0 && dependency_nodes[j].kind == LEAN_DEF)
+                queue[tail++] = j;
+        }
+    }
+
+    int kept = 0;
+    for (int i = 0; i < ndependency_nodes; i++) {
+        DependencyNode *node = &dependency_nodes[i];
+        if (removed[i]) {
+            free(node->name);
+            free(node->source);
+            free(node->slug);
+            free(node->doc_name);
+            free(node->doc_nl);
+            free(node->doc_formula);
+            free(node->resolved_name);
+            memset(node, 0, sizeof(*node));
+            continue;
+        }
+        if (kept != i) {
+            dependency_nodes[kept] = *node;
+            memset(node, 0, sizeof(*node));
+        }
+        kept++;
+    }
+    ndependency_nodes = kept;
 }
 
 /* Highlight Lean lexically; rendering does not invoke the Lean compiler. */
