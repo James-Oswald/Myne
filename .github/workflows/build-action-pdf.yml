@@ -6,12 +6,45 @@ on:
       - .github/actions/build-myne/action.yml
       - .github/workflows/build-action-pdf.yml
       - examples/basic/**
+      - examples/thesis/**
+      - src/**
+      - assets/**
+      - tools/**
+      - tests/**
+      - Makefile
+      - .gitmodules
+      - vendor/**
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  integration:
+    name: C build and end-to-end tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install TeX and Lean
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends elan latexmk texlive-latex-extra texlive-fonts-recommended texlive-science
+          elan toolchain install leanprover/lean4:v4.36.0
+          elan default leanprover/lean4:v4.36.0
+          lean --version
+          pdflatex --version | head -n 1
+      - name: Build and run tests
+        run: |
+          make CC=cc
+          python3 -m unittest discover -s tests -v
   pdf:
     runs-on: ubuntu-latest
     steps:
