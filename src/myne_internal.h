@@ -186,6 +186,8 @@ void dependency_collect(void);
 char *lean_syntactic_name(const char *source, size_t n);
 int dependency_edge(int from, int to);
 void dependency_elaborate(void);
+void lean_analyze_files(const int *queue, int total, int with_deps);
+void dependency_parse_lean_output(char *records, int file);
 void dependency_prune(void);
 void die(const char *fmt, ...);
 char *document_pdf_name(void);

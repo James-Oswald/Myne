@@ -25,10 +25,9 @@ private def writeInfo (out : IO.FS.Handle) (ctx : ContextInfo) (info : Info) : I
     if contents.utf8ByteSize <= 8192 then
       out.putStrLn s!"MYNE_HOVER\t{kind}\t{range.start.byteIdx}\t{range.stop.byteIdx}\t{encode contents}"
 
-def main (args : List String) : IO UInt32 := do
-  let [snapshot, original, destination, deps] := args
-    | throw (IO.userError "expected source snapshot, original filename, destination and dependency mode")
-  let input ← IO.FS.readFile snapshot
+private def analyze (dir : System.FilePath) (mode : String) : IO UInt32 := do
+  let original ← IO.FS.readFile (dir / "original")
+  let input ← IO.FS.readFile (dir / "snapshot")
   let inputCtx := Parser.mkInputContext input original
   let opts := Elab.async.set {} false
   let (header, parserState, messages) ← Parser.parseHeader inputCtx
@@ -45,14 +44,54 @@ def main (args : List String) : IO UInt32 := do
     for message in messages.toList do
       IO.eprint (← message.toString)
     return 1
-  let out ← IO.FS.Handle.mk destination .write
-  for tree in state.commandState.infoState.trees do
-    tree.visitM' (m := IO) (postNode := fun ctx info _ => writeInfo out ctx info)
-  if deps == "deps" then
+  let out ← IO.FS.Handle.mk (dir / "records") .write
+  let cwd ← IO.currentDir
+  let srcPath ← getSrcSearchPath
+  out.putStrLn s!"MYNE_INPUT\t{← IO.appPath}"
+  for mod in env.header.moduleNames do
+    let obj := cwd / (← findOLean mod)
+    out.putStrLn s!"MYNE_IMPORT\t{obj}"
+    -- Lake can put a package's source and build tree in different directories.
+    if obj.normalize.toString.startsWith (cwd.normalize.toString ++ System.FilePath.pathSeparator.toString)
+        && !obj.components.contains "packages" then
+      if let some src ← srcPath.findWithExt "lean" mod then
+        out.putStrLn s!"MYNE_INPUT\t{cwd / src}"
+  if mode != "deps" then
+    for tree in state.commandState.infoState.trees do
+      tree.visitM' (m := IO) (postNode := fun ctx info _ => writeInfo out ctx info)
+  if mode != "hover" then
     let env := state.commandState.env
-    for (name, constant) in env.constants do
-      if !env.isImportedConst name then
-        out.putStrLn s!"MYNE_DECL\t{name}"
-        for dependency in constant.getUsedConstantsAsSet do
-          out.putStrLn s!"MYNE_EDGE\t{name}\t{dependency}"
+    -- map₂ contains this module's declarations; map₁ contains its imports.
+    env.constants.map₂.forM fun name constant => do
+      out.putStrLn s!"MYNE_DECL\t{name}"
+      for dependency in constant.getUsedConstantsAsSet do
+        out.putStrLn s!"MYNE_EDGE\t{name}\t{dependency}"
+  out.flush
+  return 0
+
+-- Each request has its own source, module environment and output file. Only the
+-- toolchain process is shared. EOF on the control pipe also handles a lost parent.
+def main (args : List String) : IO UInt32 := do
+  let [dir] := args | throw (IO.userError "expected worker directory")
+  let control ← IO.getStdin
+  let reply ← IO.getStdout
+  let cwd ← IO.currentDir
+  repeat
+    let line ← control.getLine
+    if line.isEmpty then break
+    let mode := if line.startsWith "both" then "both" else if line.startsWith "deps" then "deps" else "hover"
+    let rc ← try
+      IO.Process.setCurrentDir cwd
+      let input := IO.FS.Stream.ofBuffer (← IO.mkRef {})
+      IO.withStdin input <| IO.withStdout (← IO.getStderr) (analyze dir mode)
+    catch e =>
+      IO.eprintln e
+      pure 1
+    reply.putStrLn (if rc == 0 then "MYNE_OK" else "MYNE_ERROR")
+    reply.flush
+  -- Watch mode is often terminated by a signal; the control pipe then closes
+  -- even when the parent does not get to run its normal cleanup.
+  for file in ["original", "snapshot", "records", "analysis.lean"] do
+    try IO.FS.removeFile (System.FilePath.mk dir / file) catch _ => pure ()
+  try IO.FS.removeDir dir catch _ => pure ()
   return 0

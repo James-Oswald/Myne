@@ -1,0 +1,94 @@
+"""Real Lake/Lean integration checks for worker reuse and cache invalidation."""
+from pathlib import Path
+import os
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+from test_myne import MYNE, run
+
+
+@unittest.skipUnless(shutil.which("lake") and shutil.which("lean"), "Lake and Lean are required")
+class LeanCacheTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        (self.root / "lakefile.toml").write_text('name = "Fixture"\n[[lean_lib]]\nname = "Shared"\n')
+        subprocess.run(["lake", "update"], cwd=self.root, capture_output=True, check=True)
+        (self.root / "myne.toml").write_text('root = "doc.tex"\n')
+        (self.root / "doc.tex").write_text('\\input{A.lean}\n\\input{B.lean}\n')
+        self.source("A")
+        self.source("B")
+
+    def source(self, name, imports="", value="1"):
+        (self.root / f"{name}.lean").write_text(
+            imports + f'/-- Documented value. -/\ndef value{name} := {value}\n'
+            + '#eval do\n  IO.FS.withFile "passes.log" .append fun h => do\n    '
+            + f'h.putStrLn s!"{name} {{← IO.Process.getPID}}"\n'
+        )
+
+    def passes(self):
+        return [line.split() for line in (self.root / "passes.log").read_text().splitlines()]
+
+    def analysis(self):
+        result = run("--lean-analysis", cwd=self.root)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stderr
+
+    def test_watch_reuses_one_worker_and_skips_unchanged_files(self):
+        # Count Lake launches independently of the checked-source side effects.
+        launches = self.root / "lake.log"
+        if os.name != "nt":
+            shim = self.root / "tools" / "lake"
+            shim.parent.mkdir()
+            shim.write_text('#!/bin/sh\necho run >> "$TEST_LAKE_LOG"\nexec "$TEST_LAKE" "$@"\n')
+            shim.chmod(0o755)
+            env = patch.dict(os.environ, PATH=str(shim.parent) + os.pathsep + os.environ["PATH"],
+                             TEST_LAKE=shutil.which("lake"), TEST_LAKE_LOG=str(launches))
+            env.start()
+            self.addCleanup(env.stop)
+        log = self.root / "watch.log"
+        with log.open("w") as stderr:
+            proc = subprocess.Popen([str(MYNE), "--watch", "--lean-analysis"], cwd=self.root,
+                                    stdout=subprocess.DEVNULL, stderr=stderr)
+            def wait_build(count):
+                deadline = time.monotonic() + 30
+                while log.read_text().count("myne: built ") < count:
+                    self.assertIsNone(proc.poll(), log.read_text())
+                    self.assertLess(time.monotonic(), deadline, log.read_text())
+                    time.sleep(0.1)
+            try:
+                wait_build(1)
+                (self.root / "preview.css").write_text("body {}")
+                wait_build(2)
+                self.assertEqual(len(self.passes()), 2)
+                self.source("B", value="2")
+                wait_build(3)
+                calls = self.passes()
+                self.assertEqual([name for name, _ in calls], ["A", "B", "B"])
+                self.assertEqual(len({pid for _, pid in calls}), 1, calls)
+            finally:
+                proc.terminate()
+                proc.wait(timeout=5)
+        self.assertIn("reused Lean analysis for 2/2 files", self.analysis())
+        self.assertEqual(self.passes(), calls)
+        if os.name != "nt":
+            self.assertEqual(launches.read_text().splitlines(), ["run"])
+
+    def test_import_rebuild_invalidates_only_its_consumer(self):
+        self.source("A", imports="import Shared\n", value="sharedValue")
+        def build_shared(value):
+            (self.root / "Shared.lean").write_text(f"def sharedValue := {value}\n")
+            p = subprocess.run(["lake", "build", "Shared"], cwd=self.root,
+                               capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        build_shared("1")
+        self.analysis()
+        build_shared("true")
+        self.assertIn("reused Lean analysis for 1/2 files", self.analysis())
+        self.assertEqual([name for name, _ in self.passes()], ["A", "B", "A"])
+        self.assertIn('data-lean-type="Bool"', (self.root / "out/html/index.html").read_text())

@@ -99,8 +99,12 @@ class MyneTests(unittest.TestCase):
                 with self.subTest(flags=flags):
                     result = run(*flags, cwd=base)
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(passes.read_text().splitlines(), ["Main"])
-                    passes.unlink()
+                    if flags == ("--lean-analysis",):
+                        self.assertEqual(passes.read_text().splitlines(), ["Main"])
+                        passes.unlink()
+                    else:
+                        self.assertFalse(passes.exists(), "the equivalent flags should reuse the cache")
+                        self.assertIn("reused Lean analysis for 1/1 files", result.stderr)
                     self.assertIn("data-lean-goals", page.read_text(encoding="utf-8"))
                     graph = (base / "out/html/dependencies.html").read_text(encoding="utf-8")
                     self.assertIn("This graph uses Lean's elaborated types", graph)

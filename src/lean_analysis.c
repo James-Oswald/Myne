@@ -1,0 +1,379 @@
+#include "myne_internal.h"
+#include "lean_hover.inc"
+#include <stdint.h>
+
+typedef unsigned long long Hash;
+#define HASH_INIT 14695981039346656037ULL
+static Hash mix(Hash h, const void *bytes, size_t n) {
+    const unsigned char *p = bytes;
+    while (n--) h = (h ^ *p++) * 1099511628211ULL;
+    return h;
+}
+static Hash mix_string(Hash h, const char *s) {
+    return mix(h, s, strlen(s) + 1);
+}
+
+static struct {
+    char *dir;
+    FILE *requests, *replies;
+    Hash environment;
+#ifdef _WIN32
+    HANDLE process;
+#else
+    pid_t pid;
+#endif
+} worker;
+
+static void stop_worker(void) {
+    if (worker.requests) fclose(worker.requests); /* EOF tells Lean to exit. */
+    if (worker.replies) fclose(worker.replies);
+#ifdef _WIN32
+    if (worker.process) {
+        WaitForSingleObject(worker.process, INFINITE);
+        CloseHandle(worker.process);
+    }
+#else
+    if (worker.pid > 0) {
+        while (waitpid(worker.pid, NULL, 0) < 0 && errno == EINTR) {}
+    }
+#endif
+    if (worker.dir) remove_tree(worker.dir);
+    free(worker.dir);
+    memset(&worker, 0, sizeof(worker));
+}
+
+/* The helper reserves stdout for acknowledgments; Lean diagnostics go to stderr. */
+static int spawn_worker(const char *lake, const char *helper) {
+#ifdef _WIN32
+    SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, TRUE};
+    HANDLE in = NULL, send = NULL, receive = NULL, out = NULL;
+    int ok = 0;
+    if (!CreatePipe(&in, &send, &sa, 0) || !CreatePipe(&receive, &out, &sa, 0) ||
+        !SetHandleInformation(send, HANDLE_FLAG_INHERIT, 0) ||
+        !SetHandleInformation(receive, HANDLE_FLAG_INHERIT, 0)) goto finish;
+    STARTUPINFOA startup = {0};
+    PROCESS_INFORMATION pi = {0};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = in;
+    startup.hStdOutput = out;
+    startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    size_t cap = strlen(helper) + strlen(worker.dir) + 48;
+    char *cmd = xmalloc(cap);
+    snprintf(cmd, cap, "%s --run \"%s\" \"%s\"", lake ? "lake env lean" : "lean", helper, worker.dir);
+    BOOL created = CreateProcessA(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW,
+                                  NULL, lake ? lake : basedir, &startup, &pi);
+    free(cmd);
+    if (!created) goto finish;
+    worker.process = pi.hProcess;
+    CloseHandle(pi.hThread);
+    int w = _open_osfhandle((intptr_t)send, _O_BINARY | _O_WRONLY);
+    if (w < 0) goto finish;
+    send = NULL;
+    if (!(worker.requests = _fdopen(w, "wb"))) { _close(w); goto finish; }
+    int r = _open_osfhandle((intptr_t)receive, _O_BINARY | _O_RDONLY);
+    if (r < 0) goto finish;
+    receive = NULL;
+    if (!(worker.replies = _fdopen(r, "rb"))) { _close(r); goto finish; }
+    ok = 1;
+finish:
+    if (in) CloseHandle(in);
+    if (send) CloseHandle(send);
+    if (receive) CloseHandle(receive);
+    if (out) CloseHandle(out);
+    return ok;
+#else
+    int in[2], out[2];
+    if (pipe(in)) return 0;
+    if (pipe(out)) { close(in[0]); close(in[1]); return 0; }
+    worker.pid = fork();
+    if (worker.pid == 0) {
+        if (dup2(in[0], STDIN_FILENO) < 0 || dup2(out[1], STDOUT_FILENO) < 0) _exit(127);
+        close(in[0]); close(in[1]); close(out[0]); close(out[1]);
+        if (chdir(lake ? lake : basedir)) _exit(127);
+        if (lake) execlp("lake", "lake", "env", "lean", "--run", helper, worker.dir, (char *)NULL);
+        else execlp("lean", "lean", "--run", helper, worker.dir, (char *)NULL);
+        perror("myne: cannot run Lean or Lake");
+        _exit(127);
+    }
+    close(in[0]); close(out[1]);
+    if (worker.pid < 0) { close(in[1]); close(out[0]); return 0; }
+    fcntl(in[1], F_SETFD, FD_CLOEXEC);
+    fcntl(out[0], F_SETFD, FD_CLOEXEC);
+    worker.requests = fdopen(in[1], "w");
+    worker.replies = fdopen(out[0], "r");
+    if (!worker.requests) close(in[1]);
+    if (!worker.replies) close(out[0]);
+    signal(SIGPIPE, SIG_IGN);
+    return worker.requests && worker.replies;
+#endif
+}
+
+static int start_worker(const char *lake, Hash environment) {
+    static int registered;
+    if (!registered) { atexit(stop_worker); registered = 1; }
+#ifdef _WIN32
+    char parent[PATH_MAX], dir[PATH_MAX];
+    DWORD len = GetTempPathA(sizeof(parent), parent);
+    if (!len || len >= sizeof(parent) || !GetTempFileNameA(parent, "myn", 0, dir) ||
+        !DeleteFileA(dir) || !CreateDirectoryA(dir, NULL)) return 0;
+    normalize_path(dir);
+#else
+    char dir[] = "/tmp/myne-lean-XXXXXX";
+    if (!mkdtemp(dir)) return 0;
+#endif
+    worker.dir = xstrdup(dir);
+    worker.environment = environment;
+    char *helper = join(dir, "analysis.lean");
+    int ok = !write_all(helper, lean_hover_source, sizeof(lean_hover_source) - 1) &&
+             spawn_worker(lake, helper);
+    free(helper);
+    if (!ok) stop_worker();
+    return ok;
+}
+
+static char *analyze_one(int file, const char *mode) {
+    char *original = join(basedir, files[file].rel);
+    char *path = join(worker.dir, "original"), *snapshot = join(worker.dir, "snapshot");
+    char *records = join(worker.dir, "records"), *result = NULL;
+    unlink(records);
+    if (!write_all(path, original, strlen(original)) &&
+        !write_all(snapshot, files[file].data, strlen(files[file].data)) &&
+        fprintf(worker.requests, "%s\n", mode) >= 0 && !fflush(worker.requests)) {
+        char line[256];
+        while (fgets(line, sizeof(line), worker.replies)) {
+            line[strcspn(line, "\r\n")] = 0;
+            if (!strcmp(line, "MYNE_ERROR")) break;
+            if (!strcmp(line, "MYNE_OK")) { result = read_all(records); break; }
+            if (*line) fprintf(stderr, "%s\n", line);
+        }
+    }
+    unlink(path); unlink(snapshot); unlink(records);
+    free(path); free(snapshot); free(original); free(records);
+    return result;
+}
+
+/* The source hash uses the exact bytes rendered by Myne (including CRLF).
+ * The helper lists the transitive imports from Lean's actual environment. */
+static Hash mix_stamp(Hash h, const char *path) {
+#ifdef _WIN32
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    memset(&data, 0, sizeof(data));
+    if (GetFileAttributesExA(path, GetFileExInfoStandard, &data)) {
+        h = mix(h, &data.ftLastWriteTime, sizeof(data.ftLastWriteTime));
+        h = mix(h, &data.nFileSizeHigh, sizeof(data.nFileSizeHigh));
+        return mix(h, &data.nFileSizeLow, sizeof(data.nFileSizeLow));
+    }
+#endif
+    long long value = stamp(path);
+    return mix(h, &value, sizeof(value));
+}
+
+static Hash environment_key(char **lake) {
+    Hash h = mix_string(HASH_INIT, lean_hover_source);
+    const char *vars[] = {"PATH", "ELAN_TOOLCHAIN", "ELAN_HOME", "LEAN_PATH", "LEAN_SRC_PATH",
+                          "LEAN_SYSROOT", "LAKE_HOME", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"};
+    for (size_t i = 0; i < sizeof(vars)/sizeof(*vars); i++) {
+        const char *v = getenv(vars[i]);
+        h = mix_string(h, v ? v : "");
+    }
+    const char *elan = getenv("ELAN_HOME");
+    const char *home = getenv("HOME");
+#ifdef _WIN32
+    if (!home) home = getenv("USERPROFILE");
+#endif
+    char *settings = elan ? join(elan, "settings.toml") :
+                     home ? join(home, ".elan/settings.toml") : NULL;
+    if (settings) { h = mix_stamp(h, settings); free(settings); }
+    char *dir = xstrdup(basedir);
+    for (;;) {
+        const char *names[] = {"lakefile.lean", "lakefile.toml", "lake-manifest.json", "lean-toolchain"};
+        for (size_t i = 0; i < sizeof(names)/sizeof(*names); i++) {
+            char *p = join(dir, names[i]);
+            long long t = stamp(p);
+            h = mix(h, &t, sizeof(t));
+            if (!*lake && i < 2 && t != -1) *lake = xstrdup(dir);
+            free(p);
+        }
+        char *slash = strrchr(dir, '/');
+        if (!slash || slash == dir) break;
+        *slash = 0;
+    }
+    free(dir);
+    return mix_string(h, basedir);
+}
+
+static Hash records_signature(char *records) {
+    Hash h = mix_string(HASH_INIT, records);
+    for (char *p = records; !strncmp(p, "MYNE_INPUT\t", 11) || !strncmp(p, "MYNE_IMPORT\t", 12);) {
+        int module = !strncmp(p, "MYNE_IMPORT\t", 12);
+        char *path = strchr(p, '\t') + 1, *end = strchr(path, '\n');
+        if (!end) break;
+        *end = 0;
+        h = mix_stamp(h, path);
+        if (module && ends(path, ".olean")) {
+            const char *parts[] = {".olean.private", ".olean.server", ".ir", ".ir.sig"};
+            Buf part = {0};
+            size_t base = strlen(path) - strlen(".olean");
+            addn(&part, path, base);
+            for (size_t i = 0; i < sizeof(parts)/sizeof(*parts); i++) {
+                part.n = base;
+                add(&part, parts[i]);
+                h = mix_stamp(h, part.s);
+            }
+            free(part.s);
+        }
+        *end = '\n';
+        p = end + 1;
+    }
+    return h;
+}
+
+static Hash source_key(Hash env, int file, const char *mode) {
+    return mix_string(mix_string(mix_string(env, files[file].rel), mode), files[file].data);
+}
+
+static char *entry_path(const char *dir, int file, const char *mode) {
+    Hash id = mix_string(mix_string(HASH_INIT, files[file].rel), mode);
+    char name[32];
+    snprintf(name, sizeof(name), "%016llx.cache", id);
+    return join(dir, name);
+}
+
+/* Store one entry per source path and mode. A partial or stale entry is a miss. */
+static int restore(const char *path, Hash key, int file, int *imports_changed) {
+    char *entry = read_all(path);
+    if (!entry) return 0;
+    Hash previous, signature;
+    char *records = strchr(entry, '\n');
+    int hit = 0;
+    if (records && sscanf(entry, "MYNE1 %llx %llx", &previous, &signature) == 2) {
+        records++;
+        if (records_signature(records) != signature) *imports_changed = 1;
+        else if (previous == key) {
+            dependency_parse_lean_output(records, file);
+            if (lean_hover_enabled) lean_hover_sort(file);
+            hit = 1;
+        }
+    }
+    free(entry);
+    return hit;
+}
+
+static void save_entry(const char *path, Hash key, char *records) {
+    char header[80], suffix[48];
+    snprintf(header, sizeof(header), "MYNE1 %016llx %016llx\n", key, records_signature(records));
+#ifdef _WIN32
+    snprintf(suffix, sizeof(suffix), ".%lu.tmp", (unsigned long)GetCurrentProcessId());
+#else
+    snprintf(suffix, sizeof(suffix), ".%ld.tmp", (long)getpid());
+#endif
+    Buf tmp = {0}; add(&tmp, path); add(&tmp, suffix);
+    FILE *f = fopen(tmp.s, "wb");
+    int ok = 0;
+    if (f) {
+        ok = fputs(header, f) >= 0 && fputs(records, f) >= 0;
+        if (fclose(f)) ok = 0;
+    }
+#ifdef _WIN32
+    if (ok) ok = MoveFileExA(tmp.s, path, MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+    if (ok) ok = rename(tmp.s, path) == 0;
+#endif
+    if (!ok) { unlink(tmp.s); fprintf(stderr, "myne: warning: could not cache Lean analysis in %s\n", path); }
+    free(tmp.s);
+}
+static double analysis_time(void) {
+#ifdef _WIN32
+    return GetTickCount64() / 1000.0;
+#else
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now)) return -1;
+    return now.tv_sec + now.tv_nsec / 1e9;
+#endif
+}
+
+static int can_redraw_progress(void) {
+#ifdef _WIN32
+    DWORD mode;
+    return GetConsoleMode(GetStdHandle(STD_ERROR_HANDLE), &mode) &&
+           (mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+#else
+    const char *term = getenv("TERM");
+    return isatty(fileno(stderr)) && term && strcmp(term, "dumb");
+#endif
+}
+
+static void analysis_progress(int done, int total, const char *next, double start, int redraw) {
+    /* End each update with a newline so Lean errors appear on their own line. */
+    if (redraw && done) fputs("\033[F\033[2K", stderr);
+    int filled = 16 * done / total;
+    fprintf(stderr, "myne: Lean analysis [%.*s%.*s] %d/%d files (%d%%)",
+            filled, "################", 16 - filled, "................",
+            done, total, 100 * done / total);
+    if (next) {
+        if (done && start >= 0) {
+            double elapsed = analysis_time() - start;
+            if (elapsed >= 0) {
+                double remaining = elapsed * (total - done) / done;
+                fprintf(stderr, ", ~%.0fs left", remaining < 1 ? 1.0 : remaining);
+            }
+        }
+        fprintf(stderr, ": %s", next);
+    }
+    fputc('\n', stderr);
+    fflush(stderr);
+}
+
+void lean_analyze_files(const int *queue, int total, int with_deps) {
+    const char *mode = !lean_hover_enabled ? "deps" : with_deps ? "both" : "hover";
+    char *lake = NULL, *dir = join(output, ".myne-analysis");
+    Hash env = environment_key(&lake);
+    char *paths[MAX_FILES] = {0};
+    int misses[MAX_FILES], count = 0, changed = 0;
+    int cacheable = !mkdirs(dir);
+    if (!cacheable) fprintf(stderr, "myne: warning: cannot create analysis cache %s\n", dir);
+    for (int i = 0; i < total; i++) {
+        int file = queue[i];
+        paths[file] = entry_path(dir, file, mode);
+        if (cacheable && restore(paths[file], source_key(env, file, mode), file, &changed)) continue;
+        if (cacheable && strcmp(mode, "both")) {
+            char *both = entry_path(dir, file, "both");
+            int hit = restore(both, source_key(env, file, "both"), file, &changed);
+            free(both);
+            if (hit) continue;
+        }
+        misses[count++] = file;
+    }
+    if (worker.dir && (worker.environment != env || changed)) stop_worker();
+    if (count != total) fprintf(stderr, "myne: reused Lean analysis for %d/%d files\n", total - count, total);
+    char *manifest = lake ? join(lake, "lake-manifest.json") : NULL;
+    int new_manifest = manifest && !worker.dir && stamp(manifest) == -1;
+    int redraw = can_redraw_progress();
+    double start = analysis_time();
+    for (int i = 0; i < count; i++) {
+        int file = misses[i];
+        analysis_progress(i, count, files[file].rel, start, redraw);
+        if (!worker.dir && !start_worker(lake, env)) {
+            die("cannot start Lean analysis worker"); break;
+        }
+        char *records = analyze_one(file, mode);
+        if (!records) {
+            die("Lean elaboration failed for %s", files[file].rel);
+            stop_worker();
+            break;
+        }
+        /* The first 'lake env' in a new project may create its manifest. */
+        if (i == 0 && new_manifest && stamp(manifest) != -1) {
+            env = environment_key(&lake);
+            worker.environment = env;
+        }
+        if (cacheable) save_entry(paths[file], source_key(env, file, mode), records);
+        dependency_parse_lean_output(records, file);
+        if (lean_hover_enabled) lean_hover_sort(file);
+        free(records);
+    }
+    if (!failed && count) analysis_progress(count, count, NULL, start, redraw);
+    for (int i = 0; i < total; i++) free(paths[queue[i]]);
+    free(manifest); free(lake); free(dir);
+}

@@ -154,7 +154,11 @@ Arguments:
 
 For example, run `myne -i examples/basic -f html --lean-analysis --serve` to preview both features. Myne uses `lean` for standalone sources and `lake env lean` in a Lake project. Build imported modules first (for example, with `lake build`); Myne does not run that step for you. These flags apply to HTML output, including the HTML part of `-f both`. A TeX-only build skips Lean analysis.
 
-During analysis, Myne shows how many Lean files have finished, which file is running, and a progress bar. The total counts only files Myne sends to Lean. After the first file finishes, Myne estimates the time left from the average time per completed file; large proofs can take longer.
+Myne caches each file’s analysis under `<outputDir>/.myne-analysis/`, outside the published HTML and TeX. A new invocation can reuse those results. If all files are cached, Myne starts neither Lake nor Lean. On a miss it starts one Lean worker for the project (`lake env lean` in a Lake workspace). The worker handles the remaining files and stays available across watch and serve rebuilds.
+
+Myne checks the source, analysis options, toolchain and project settings, and the imported module files before reusing a result. A combined analysis can also satisfy a hover-only or dependencies-only request. If a Lean command reads other files or external data, delete the cache directory to force fresh results. Build imported modules with Lake as usual.
+
+During analysis, Myne reports cache hits and shows a progress bar for files that still need Lean. After the first file finishes, it estimates the time left from the average time per completed file.
 
 To make `--lean-analysis` the default for a project, set both options in `myne.toml`:
 

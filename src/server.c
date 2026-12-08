@@ -29,7 +29,10 @@ unsigned long long fingerprint_dir(const char *rel, int depth) {
                     }
                 } else if (S_ISREG(st.st_mode) &&
                            (asset(child) || ends(child, ".tex") || ends(child, ".lean") ||
-                            ends(child, ".toml") || ends(child, ".css"))) {
+                            ends(child, ".toml") || ends(child, ".css") ||
+                            ((lean_hover_enabled || elaborated_dependency_graph) &&
+                             (ends(child, ".olean") || !strcmp(e->d_name, "lean-toolchain") ||
+                              !strcmp(e->d_name, "lake-manifest.json"))))) {
                     unsigned long long x = (unsigned long long)stamp(path);
                     for (char *p = child; *p; p++) {
                         x = x * 1099511628211ULL + (unsigned char)*p;

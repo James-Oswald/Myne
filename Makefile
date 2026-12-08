@@ -18,7 +18,7 @@ MYNE := bin/myne
 endif
 BIN_DIR := bin
 SOURCES := src/myne.c src/state.c src/project.c src/document_scan.c src/source.c src/dependencies.c \
-           src/lean_hover.c src/html_content.c src/html_output.c src/tex.c src/assets.c src/server.c
+           src/lean_analysis.c src/lean_hover.c src/html_content.c src/html_output.c src/tex.c src/assets.c src/server.c
 OBJECTS := $(patsubst src/%.c,$(BIN_DIR)/%.o,$(SOURCES))
 
 all: $(MYNE)
@@ -29,7 +29,7 @@ src/app_assets.inc: assets/style.css assets/runtime.js tools/embed_app.py
 src/lean_hover.inc: tools/lean_hover.lean tools/embed_lean_hover.py
 	python3 tools/embed_lean_hover.py
 
-$(BIN_DIR)/dependencies.o: src/lean_hover.inc
+$(BIN_DIR)/lean_analysis.o: src/lean_hover.inc
 
 src/katex_assets.inc: tools/embed_katex.py
 	python3 tools/embed_katex.py
