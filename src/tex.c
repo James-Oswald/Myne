@@ -113,7 +113,7 @@ static char *rewrite_refs(const char *s, const char *source) {
     Buf b = {0};
     size_t n = strlen(s), start = 0;
     for (size_t i = 0; i < n;) {
-        if (s[i] == '%' && (i == 0 || s[i - 1] != '\\')) {
+        if (s[i] == '%' && !tex_is_escaped(s, i)) {
             while (i < n && s[i] != '\n') {
                 i++;
             }
@@ -122,7 +122,7 @@ static char *rewrite_refs(const char *s, const char *source) {
         size_t end = 0;
         char *arg = NULL;
         int kind = 0;
-        if (s[i] == '\\') {
+        if (s[i] == '\\' && !tex_is_escaped(s, i)) {
             if (include_at(s, n, i, &end, &arg)) {
                 kind = 1;
             } else if (graphic_at(s, n, i, &end, &arg)) {
@@ -138,12 +138,8 @@ static char *rewrite_refs(const char *s, const char *source) {
                     kind = 4;
                     end = p;
                 }
-            } else if (i + 13 < n && !strncmp(s + i, "\\bibliography", 13)) {
-                size_t p = i + 13;
-                if (arg_at(s, n, &p, &arg)) {
-                    kind = 3;
-                    end = p;
-                }
+            } else if (bibliography_at(s, n, i, &end, &arg)) {
+                kind = 3;
             }
         }
         if (!kind) {
@@ -264,7 +260,7 @@ static void theorem_setup(Buf *b) {
 static const char *document_command(const char *source, const char *command) {
     size_t n = strlen(source), len = strlen(command);
     for (size_t i = 0; i < n;) {
-        if (source[i] == '%' && (i == 0 || source[i - 1] != '\\')) {
+        if (source[i] == '%' && !tex_is_escaped(source, i)) {
             while (i < n && source[i] != '\n') i++;
             continue;
         }
@@ -362,6 +358,41 @@ static char *add_tex_setup(const char *source, int has_boxes, int has_cref) {
     return result.s;
 }
 
+static int has_bibliography(const char *text) {
+    size_t n = strlen(text);
+    for (size_t i = 0; i < n;) {
+        if (text[i] == '%' && !tex_is_escaped(text, i)) {
+            while (i < n && text[i] != '\n') i++;
+            continue;
+        }
+        size_t end;
+        char *arg = NULL;
+        if (bibliography_at(text, n, i, &end, &arg)) {
+            free(arg);
+            return 1;
+        }
+        i++;
+    }
+    return 0;
+}
+
+/* Configured bibliography paths are relative to the manifest, not the root
+   document. Convert them to source-relative paths before rewrite_refs. */
+static void add_config_bibliographies(Buf *b, const char *source) {
+    add(b, "\n\\bibliographystyle{plainnat}\n\\bibliography{");
+    for (int k = 0; k < nbibcfg; k++) {
+        if (k) ch(b, ',');
+        for (const char *p = source; *p; p++) {
+            if (*p == '/') add(b, "../");
+        }
+        char *path = xstrdup(bibcfg[k]);
+        if (ends(path, ".bib")) path[strlen(path) - 4] = 0;
+        add(b, path);
+        free(path);
+    }
+    add(b, "}\n");
+}
+
 void write_tex(const char *dir) {
     mkdirs(dir);
     if (!strcmp(format, "tex")) warn_tex_captured_refs();
@@ -392,20 +423,8 @@ void write_tex(const char *dir) {
             add(&b, "\\documentclass{article}\n\\usepackage{amsmath,amssymb,natbib}\n");
             add(&b, "\\begin{document}\n");
             add(&b, f->tex);
-            if (!strstr(f->tex, "\\bibliography{") && nbibcfg) {
-                add(&b, "\n\\bibliographystyle{plainnat}\n\\bibliography{");
-                for (int k = 0; k < nbibcfg; k++) {
-                    if (k) {
-                        ch(&b, ',');
-                    }
-                    char *v = xstrdup(bibcfg[k]);
-                    if (ends(v, ".bib")) {
-                        v[strlen(v) - 4] = 0;
-                    }
-                    add(&b, v);
-                    free(v);
-                }
-                add(&b, "}\n");
+            if (!has_bibliography(f->tex) && nbibcfg) {
+                add_config_bibliographies(&b, f->rel);
             }
             add(&b, "\\end{document}\n");
         } else {
