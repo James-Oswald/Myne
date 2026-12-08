@@ -529,7 +529,7 @@ body[data-style=hutter] .lean-code { background: transparent; }
     font-weight: 500;
 }
 
-.lean-hint { text-decoration: underline dotted; text-underline-offset: 0.16em; }
+.lean-hint:hover { text-decoration: underline dotted; text-underline-offset: 0.16em; }
 .lean-hint:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .lean-tooltip {
     position: fixed;
