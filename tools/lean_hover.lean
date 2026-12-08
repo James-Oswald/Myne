@@ -28,6 +28,9 @@ private def writeInfo (out : IO.FS.Handle) (ctx : ContextInfo) (info : Info) : I
 def main (args : List String) : IO UInt32 := do
   let [snapshot, original, destination, deps] := args
     | throw (IO.userError "expected source snapshot, original filename, destination and dependency mode")
+  -- Loading imported parser and elaborator extensions requires the ordinary
+  -- Lean frontend initializer setup, including when Init is the only import.
+  unsafe Lean.enableInitializersExecution
   let input ← IO.FS.readFile snapshot
   let inputCtx := Parser.mkInputContext input original
   let opts := Elab.async.set {} false
