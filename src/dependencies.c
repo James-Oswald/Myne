@@ -1,4 +1,5 @@
 #include "myne_internal.h"
+#include "lean_hover.inc"
 
 int keyword(const char *s, size_t n) {
     const char *kw[] = {"def",      "theorem", "lemma",     "instance", "by",       "import",
@@ -180,7 +181,9 @@ static void dependency_parse_lean_output(char *output_text, int file) {
     char *save = NULL;
     for (char *line = strtok_r(output_text, "\n", &save); line;
          line = strtok_r(NULL, "\n", &save)) {
-        if (!strncmp(line, "MYNE_DECL\t", 10)) {
+        if (lean_hover_enabled && !strncmp(line, "MYNE_HOVER\t", 11)) {
+            lean_hover_parse_line(line, file);
+        } else if (!strncmp(line, "MYNE_DECL\t", 10)) {
             dependency_decl(line + 10, file, 1);
         } else if (!strncmp(line, "MYNE_EDGE\t", 10)) {
             char *from = line + 10, *sep = strchr(from, '\t');
@@ -253,8 +256,8 @@ static char *dependency_lake_root(void) {
     return NULL;
 }
 
-/* Lean elaborates the original source, then reports constants in each resulting type/proof. */
-static void dependency_elaborate_file(int file) {
+/* Elaborate each source once, with InfoTree export when hover is enabled. */
+static void dependency_elaborate_file(int file, int with_deps) {
 #ifdef _WIN32
     char temporary[PATH_MAX];
     char temp_file[PATH_MAX];
@@ -280,21 +283,34 @@ static void dependency_elaborate_file(int file) {
     char *source_path = join(temporary, "source.lean");
     char *result_path = join(temporary, "result.txt");
     char *lake_root = dependency_lake_root();
+    char *helper = NULL, *records = NULL, *original = NULL;
+    const char *dep_mode = with_deps ? "deps" : "hover";
     Buf source = {0};
-    int is_module = 0;
-    size_t import_at = dependency_import_position(files[file].data, &is_module);
-    addn(&source, files[file].data, import_at);
-    add(&source, is_module ? "public import Lean\n" : "import Lean\n");
-    add(&source, files[file].data + import_at);
-    add(&source, "\n\nopen Lean Elab Command\n"
-                 "elab \"#myne_dependencies\" : command => do\n"
-                 "  let env ← getEnv\n"
-                 "  for (name, ci) in env.constants do\n"
-                 "    if !env.isImportedConst name then\n"
-                 "      IO.println s!\"MYNE_DECL\\t{name}\"\n"
-                 "      for dep in ci.getUsedConstantsAsSet do\n"
-                 "        IO.println s!\"MYNE_EDGE\\t{name}\\t{dep}\"\n"
-                 "#myne_dependencies\n");
+    if (lean_hover_enabled) {
+        helper = join(temporary, "myne_hover.lean");
+        records = join(temporary, "hover.txt");
+        original = join(basedir, files[file].rel);
+        add(&source, files[file].data);
+        if (write_all(helper, lean_hover_source, sizeof(lean_hover_source) - 1)) {
+            die("cannot write temporary Lean hover helper");
+            goto cleanup;
+        }
+    } else {
+        int is_module = 0;
+        size_t import_at = dependency_import_position(files[file].data, &is_module);
+        addn(&source, files[file].data, import_at);
+        add(&source, is_module ? "public import Lean\n" : "import Lean\n");
+        add(&source, files[file].data + import_at);
+        add(&source, "\n\nopen Lean Elab Command\n"
+                     "elab \"#myne_dependencies\" : command => do\n"
+                     "  let env ← getEnv\n"
+                     "  for (name, ci) in env.constants do\n"
+                     "    if !env.isImportedConst name then\n"
+                     "      IO.println s!\"MYNE_DECL\\t{name}\"\n"
+                     "      for dep in ci.getUsedConstantsAsSet do\n"
+                     "        IO.println s!\"MYNE_EDGE\\t{name}\\t{dep}\"\n"
+                     "#myne_dependencies\n");
+    }
     if (write_all(source_path, source.s, source.n)) {
         die("cannot write temporary Lean source for %s", files[file].rel);
         goto cleanup;
@@ -317,8 +333,14 @@ static void dependency_elaborate_file(int file) {
     startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
     const char *program = lake_root ? "lake env lean" : "lean";
     size_t command_cap = strlen(program) + strlen(source_path) * 2 + 32;
+    if (helper) command_cap += strlen(helper) + strlen(original) + strlen(records) + 32;
     char *command = xmalloc(command_cap);
-    snprintf(command, command_cap, "%s \"%s\"", program, source_path);
+    if (helper) {
+        snprintf(command, command_cap, "%s --run \"%s\" \"%s\" \"%s\" \"%s\" %s",
+                 program, helper, source_path, original, records, dep_mode);
+    } else {
+        snprintf(command, command_cap, "%s \"%s\"", program, source_path);
+    }
     BOOL created = CreateProcessA(NULL, command, NULL, NULL, TRUE, CREATE_NO_WINDOW,
                                   NULL, lake_root ? lake_root : basedir, &startup, &process);
     CloseHandle(output_handle);
@@ -337,8 +359,6 @@ static void dependency_elaborate_file(int file) {
     if (exit_code != 0 || !result) {
         die("Lean elaboration failed for %s:\n%.6000s", files[file].rel,
             result ? result : "Lean produced no output");
-    } else {
-        dependency_parse_lean_output(result, file);
     }
     free(result);
 #else
@@ -356,7 +376,13 @@ static void dependency_elaborate_file(int file) {
         dup2(out_fd, STDOUT_FILENO);
         dup2(out_fd, STDERR_FILENO);
         close(out_fd);
-        if (lake_root) {
+        if (helper && lake_root) {
+            execlp("lake", "lake", "env", "lean", "--run", helper,
+                   source_path, original, records, dep_mode, (char *)NULL);
+        } else if (helper) {
+            execlp("lean", "lean", "--run", helper,
+                   source_path, original, records, dep_mode, (char *)NULL);
+        } else if (lake_root) {
             execlp("lake", "lake", "env", "lean", source_path, (char *)NULL);
         } else {
             execlp("lean", "lean", source_path, (char *)NULL);
@@ -378,12 +404,25 @@ static void dependency_elaborate_file(int file) {
     if (waited != child || !WIFEXITED(status) || WEXITSTATUS(status) != 0 || !result) {
         die("Lean elaboration failed for %s:\n%.6000s", files[file].rel,
             result ? result : "Lean produced no output");
-    } else {
-        dependency_parse_lean_output(result, file);
     }
     free(result);
 #endif
+    if (!failed) {
+        char *data = read_all(records ? records : result_path);
+        if (!data) {
+            die("cannot read Lean elaboration records for %s", files[file].rel);
+        } else {
+            dependency_parse_lean_output(data, file);
+            if (helper) lean_hover_sort(file);
+            free(data);
+        }
+    }
 cleanup:
+    if (helper) unlink(helper);
+    if (records) unlink(records);
+    free(helper);
+    free(records);
+    free(original);
     free(source.s);
     free(lake_root);
     unlink(source_path);
@@ -439,11 +478,16 @@ static void dependency_trace_elaborated(int root, int declaration, unsigned char
 }
 
 void dependency_elaborate(void) {
-    for (int file = 0; file < nfiles && !failed; file++) {
-        if (!files[file].lean) continue;
-        dependency_elaborate_file(file);
+    int with_deps = elaborated_dependency_graph && ndependency_nodes;
+    unsigned char rendered[MAX_FILES] = {0};
+    for (int i = 0; i < nsegs; i++) {
+        if (segs[i].kind == SEG_CODE && segs[i].file >= 0) rendered[segs[i].file] = 1;
     }
-    if (failed) return;
+    for (int file = 0; file < nfiles && !failed; file++) {
+        if (!files[file].lean || (!with_deps && !rendered[file])) continue;
+        dependency_elaborate_file(file, with_deps);
+    }
+    if (failed || !with_deps) return;
     for (int i = 0; i < ndependency_nodes; i++) {
         DependencyNode *node = &dependency_nodes[i];
         int match = -1, exact = -1;
