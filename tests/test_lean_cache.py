@@ -34,10 +34,23 @@ class LeanCacheTests(unittest.TestCase):
     def passes(self):
         return [line.split() for line in (self.root / "passes.log").read_text().splitlines()]
 
-    def analysis(self):
-        result = run("--lean-analysis", cwd=self.root)
+    def analysis(self, *args):
+        result = run("--lean-analysis", *args, cwd=self.root)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stderr
+
+    def test_no_cache_bypasses_reads_and_writes(self):
+        cache = self.root / "out/.myne-analysis"
+        self.analysis("--no-cache")
+        self.assertFalse(cache.exists())
+
+        self.analysis()
+        entries = {p: p.stat().st_mtime_ns for p in cache.iterdir()}
+        self.assertTrue(entries)
+        self.analysis("--no-cache")
+        self.assertEqual([name for name, _ in self.passes()], ["A", "B"] * 3)
+        self.assertEqual({p: p.stat().st_mtime_ns for p in cache.iterdir()}, entries)
+        self.assertIn("reused Lean analysis for 2/2 files", self.analysis())
 
     def test_watch_reuses_one_worker_and_skips_unchanged_files(self):
         # Count Lake launches independently of the checked-source side effects.

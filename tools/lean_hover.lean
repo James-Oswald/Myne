@@ -25,7 +25,7 @@ private def writeInfo (out : IO.FS.Handle) (ctx : ContextInfo) (info : Info) : I
     if contents.utf8ByteSize <= 8192 then
       out.putStrLn s!"MYNE_HOVER\t{kind}\t{range.start.byteIdx}\t{range.stop.byteIdx}\t{encode contents}"
 
-private def analyze (dir : System.FilePath) (mode : String) : IO UInt32 := do
+private def analyze (dir : System.FilePath) (mode : String) (cacheInputs : Bool) : IO UInt32 := do
   let original ← IO.FS.readFile (dir / "original")
   let input ← IO.FS.readFile (dir / "snapshot")
   let inputCtx := Parser.mkInputContext input original
@@ -45,17 +45,18 @@ private def analyze (dir : System.FilePath) (mode : String) : IO UInt32 := do
       IO.eprint (← message.toString)
     return 1
   let out ← IO.FS.Handle.mk (dir / "records") .write
-  let cwd ← IO.currentDir
-  let srcPath ← getSrcSearchPath
-  out.putStrLn s!"MYNE_INPUT\t{← IO.appPath}"
-  for mod in env.header.moduleNames do
-    let obj := cwd / (← findOLean mod)
-    out.putStrLn s!"MYNE_IMPORT\t{obj}"
-    -- Lake can put a package's source and build tree in different directories.
-    if obj.normalize.toString.startsWith (cwd.normalize.toString ++ System.FilePath.pathSeparator.toString)
-        && !obj.components.contains "packages" then
-      if let some src ← srcPath.findWithExt "lean" mod then
-        out.putStrLn s!"MYNE_INPUT\t{cwd / src}"
+  if cacheInputs then
+    let cwd ← IO.currentDir
+    let srcPath ← getSrcSearchPath
+    out.putStrLn s!"MYNE_INPUT\t{← IO.appPath}"
+    for mod in env.header.moduleNames do
+      let obj := cwd / (← findOLean mod)
+      out.putStrLn s!"MYNE_IMPORT\t{obj}"
+      -- Lake can put a package's source and build tree in different directories.
+      if obj.normalize.toString.startsWith (cwd.normalize.toString ++ System.FilePath.pathSeparator.toString)
+          && !obj.components.contains "packages" then
+        if let some src ← srcPath.findWithExt "lean" mod then
+          out.putStrLn s!"MYNE_INPUT\t{cwd / src}"
   if mode != "deps" then
     for tree in state.commandState.infoState.trees do
       tree.visitM' (m := IO) (postNode := fun ctx info _ => writeInfo out ctx info)
@@ -79,11 +80,12 @@ def main (args : List String) : IO UInt32 := do
   repeat
     let line ← control.getLine
     if line.isEmpty then break
-    let mode := if line.startsWith "both" then "both" else if line.startsWith "deps" then "deps" else "hover"
+    let request := (line.splitOn " ").getLast!
+    let mode := if request.startsWith "both" then "both" else if request.startsWith "deps" then "deps" else "hover"
     let rc ← try
       IO.Process.setCurrentDir cwd
       let input := IO.FS.Stream.ofBuffer (← IO.mkRef {})
-      IO.withStdin input <| IO.withStdout (← IO.getStderr) (analyze dir mode)
+      IO.withStdin input <| IO.withStdout (← IO.getStderr) (analyze dir mode (!line.startsWith "no-cache "))
     catch e =>
       IO.eprintln e
       pure 1

@@ -132,14 +132,14 @@ static int start_worker(const char *lake, Hash environment) {
     return ok;
 }
 
-static char *analyze_one(int file, const char *mode) {
+static char *analyze_one(int file, const char *mode, int cacheable) {
     char *original = join(basedir, files[file].rel);
     char *path = join(worker.dir, "original"), *snapshot = join(worker.dir, "snapshot");
     char *records = join(worker.dir, "records"), *result = NULL;
     unlink(records);
     if (!write_all(path, original, strlen(original)) &&
         !write_all(snapshot, files[file].data, strlen(files[file].data)) &&
-        fprintf(worker.requests, "%s\n", mode) >= 0 && !fflush(worker.requests)) {
+        fprintf(worker.requests, "%s%s\n", cacheable ? "" : "no-cache ", mode) >= 0 && !fflush(worker.requests)) {
         char line[256];
         while (fgets(line, sizeof(line), worker.replies)) {
             line[strcspn(line, "\r\n")] = 0;
@@ -331,13 +331,14 @@ void lean_analyze_files(const int *queue, int total, int with_deps) {
     Hash env = environment_key(&lake);
     char *paths[MAX_FILES] = {0};
     int misses[MAX_FILES], count = 0, changed = 0;
-    int cacheable = !mkdirs(dir);
-    if (!cacheable) fprintf(stderr, "myne: warning: cannot create analysis cache %s\n", dir);
+    int cacheable = lean_cache_enabled && !mkdirs(dir);
+    if (lean_cache_enabled && !cacheable) fprintf(stderr, "myne: warning: cannot create analysis cache %s\n", dir);
     for (int i = 0; i < total; i++) {
         int file = queue[i];
+        if (!cacheable) { misses[count++] = file; continue; }
         paths[file] = entry_path(dir, file, mode);
-        if (cacheable && restore(paths[file], source_key(env, file, mode), file, &changed)) continue;
-        if (cacheable && strcmp(mode, "both")) {
+        if (restore(paths[file], source_key(env, file, mode), file, &changed)) continue;
+        if (strcmp(mode, "both")) {
             char *both = entry_path(dir, file, "both");
             int hit = restore(both, source_key(env, file, "both"), file, &changed);
             free(both);
@@ -357,7 +358,7 @@ void lean_analyze_files(const int *queue, int total, int with_deps) {
         if (!worker.dir && !start_worker(lake, env)) {
             die("cannot start Lean analysis worker"); break;
         }
-        char *records = analyze_one(file, mode);
+        char *records = analyze_one(file, mode, cacheable);
         if (!records) {
             die("Lean elaboration failed for %s", files[file].rel);
             stop_worker();
