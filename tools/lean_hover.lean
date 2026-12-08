@@ -26,13 +26,15 @@ private def writeInfo (out : IO.FS.Handle) (ctx : ContextInfo) (info : Info) : I
       out.putStrLn s!"MYNE_HOVER\t{kind}\t{range.start.byteIdx}\t{range.stop.byteIdx}\t{encode contents}"
 
 private def analyze (dir : System.FilePath) (mode : String) (cacheInputs : Bool) : IO UInt32 := do
+  -- Loading imported parser and elaborator extensions requires the ordinary
+  -- Lean frontend initializer setup, including when Init is the only import.
+  unsafe Lean.enableInitializersExecution
   let original ← IO.FS.readFile (dir / "original")
   let input ← IO.FS.readFile (dir / "snapshot")
   let inputCtx := Parser.mkInputContext input original
   let opts := Elab.async.set {} false
   let (header, parserState, messages) ← Parser.parseHeader inputCtx
   let mainModule ← moduleNameOfFileName original none
-  unsafe enableInitializersExecution
   let (env, messages) ← processHeader header opts messages inputCtx (mainModule := mainModule)
   if messages.hasErrors then
     for message in messages.toList do
