@@ -190,6 +190,13 @@ static void dependency_graph_html(const char *dir) {
     if (elaborated_dependency_graph) {
         add(&html, "<p class=graph-help>This graph uses Lean's elaborated types and proof terms, "
                    "including names resolved through notation and tactics.</p>");
+        for (int i = 0; i < ndependency_nodes; i++) {
+            if (dependency_nodes[i].resolved_name) continue;
+            add(&html, "<aside class=graph-warning role=note>Myne could not resolve every "
+                       "declaration name. Edges involving unresolved declarations use text "
+                       "matching and may be missing or inaccurate.</aside>");
+            break;
+        }
     } else {
         add(&html, "<aside class=graph-warning role=note><strong>Warning: syntactic dependency "
                    "graph.</strong> Edges come from text matching and may miss dependencies "

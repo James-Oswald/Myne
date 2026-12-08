@@ -60,6 +60,54 @@ def second : Nat := first
         self.assertEqual((names, edges), ([], set()))
 
     @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
+    def test_unresolved_names_fall_back_without_losing_elaborated_edges(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "main.lean").write_text("""/-! # Dependencies -/
+structure Machine where
+  eval_partrec : True
+/-- A prerequisite. -/
+theorem foundation : True := trivial
+namespace TM
+/-- Shares its short name with a structure field. -/
+theorem eval_partrec : True := foundation
+end TM
+/-- Uses the ambiguous declaration. -/
+theorem client : True := TM.eval_partrec
+notation "theSeed" => foundation
+/-- Uses a prerequisite through notation. -/
+theorem byNotation : True := theSeed -- client
+/-- Lean prints this constant's name without the quotes. -/
+theorem «quoted» : True := foundation
+namespace Left
+/-- One of two documented declarations with the same short name. -/
+theorem twin : True := foundation
+end Left
+namespace Right
+/-- The other declaration. -/
+theorem twin : True := trivial
+end Right
+/-- A text match on twin alone would select both. -/
+theorem usesTwin : True := Right.twin
+""", encoding="utf-8")
+            result = run("-i", "main.lean", "--lean-analysis", cwd=root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for name, reason in (("eval_partrec", "ambiguous name"),
+                                 ("«quoted»", "no matching declaration")):
+                self.assertIn(f"warning: cannot resolve elaborated declaration {name} "
+                              f"in main.lean ({reason}); using text matching", result.stderr)
+            html = (root / "out/html/dependencies.html").read_text(encoding="utf-8")
+            self.assertIn("Edges involving unresolved declarations use text matching", html)
+            _, edges = graph(html)
+            self.assertIn(("foundation", "eval_partrec"), edges)
+            self.assertIn(("eval_partrec", "client"), edges)
+            self.assertIn(("foundation", "«quoted»"), edges)
+            self.assertIn(("foundation", "byNotation"), edges)
+            self.assertNotIn(("client", "byNotation"), edges)
+            self.assertNotIn(("twin", "usesTwin"), edges)
+            self.assertNotIn(("twin", "twin"), edges)
+
+    @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
     def test_elaborated_edges_survive_compaction(self):
         source = """/-! # Dependencies -/
 /--

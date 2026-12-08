@@ -146,7 +146,7 @@ Arguments:
 - `-s <style>`: Specifies a CSS style file to be used for web output. This allows customizing the appearance of the generated HTML. Built in styles are specified without the extension, while custom styles should include a path with `.css`
 - `--config <file>`: Read a manifest other than `myne.toml`.
 - `--lean-hover`: Show inferred types for terms and the remaining goals after tactics. In the HTML preview, hover over underlined code or focus it with Tab.
-- `--elaborated-deps`: Build the dependency graph from the constants Lean finds in declaration types and proof terms. This catches references introduced by notation or tactics that the default text search can miss. The graph links declarations shown in the document.
+- `--elaborated-deps`: Build the dependency graph from the constants Lean finds in declaration types and proof terms. This catches references introduced by notation or tactics that the default text search can miss. The graph links declarations shown in the document. If a name is ambiguous or has no match after Lean elaborates the file, Myne warns and uses text matching for edges involving that declaration. It skips text references that could point to multiple documented declarations. Other edges still use Lean’s results.
 - `--lean-analysis`: Enable both features. This is equivalent to passing `--lean-hover --elaborated-deps`. Either spelling elaborates each relevant Lean source file once per Myne build and uses that result for both features.
 - `--watch`: Rebuild when project files change.
 - `--serve`: Watch and serve HTML on localhost, with automatic refresh.

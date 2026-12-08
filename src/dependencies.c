@@ -477,6 +477,28 @@ static void dependency_trace_elaborated(int root, int declaration, unsigned char
     }
 }
 
+/* For edges touching an unresolved node, use the basic graph's text matcher.
+ * A text reference can't distinguish two documented nodes with the same name. */
+static void dependency_add_fallback_edges(void) {
+    for (int to = 0; to < ndependency_nodes; to++) {
+        const DependencyNode *target = &dependency_nodes[to];
+        int unique = 1;
+        for (int j = 0; j < ndependency_nodes; j++) {
+            if (j != to && !strcmp(dependency_nodes[j].name, target->name)) {
+                unique = 0;
+                break;
+            }
+        }
+        if (!unique) continue;
+        for (int from = 0; from < ndependency_nodes; from++) {
+            const DependencyNode *source = &dependency_nodes[from];
+            if (from == to || (source->resolved_name && target->resolved_name)) continue;
+            if (dependency_uses(source->source, target->name))
+                dependency_edge_cache[(size_t)from * dependency_edge_width + to] = 1;
+        }
+    }
+}
+
 static double analysis_time(void) {
 #ifdef _WIN32
     return GetTickCount64() / 1000.0;
@@ -540,6 +562,7 @@ void dependency_elaborate(void) {
     }
     if (total) analysis_progress(total, total, NULL, start, redraw);
     if (!with_deps) return;
+    int matches[MAX_SEGS], needs_fallback = 0;
     for (int i = 0; i < ndependency_nodes; i++) {
         DependencyNode *node = &dependency_nodes[i];
         int match = -1, exact = -1;
@@ -552,11 +575,14 @@ void dependency_elaborate(void) {
             else if (match != -2) match = j;
         }
         if (exact >= 0) match = exact;
+        matches[i] = match;
         if (match < 0) {
-            die("cannot resolve elaborated declaration %s in %s%s", node->name,
-                node->file >= 0 ? files[node->file].rel : "unknown file",
-                match == -2 ? " (ambiguous name)" : "");
-            return;
+            fprintf(stderr, "myne: warning: cannot resolve elaborated declaration %s in %s (%s); "
+                    "using text matching for its dependencies\n", node->name,
+                    node->file >= 0 ? files[node->file].rel : "unknown file",
+                    match == -2 ? "ambiguous name" : "no matching declaration");
+            needs_fallback = 1;
+            continue;
         }
         node->resolved_name = xstrdup(lean_dependency_decls[match].name);
     }
@@ -564,13 +590,13 @@ void dependency_elaborate(void) {
     dependency_edge_cache = calloc((size_t)ndependency_nodes * ndependency_nodes, 1);
     if (!dependency_edge_cache) exit(2);
     for (int i = 0; i < ndependency_nodes; i++) {
-        int declaration = dependency_decl_index(dependency_nodes[i].resolved_name,
-                                                dependency_nodes[i].file);
+        if (matches[i] < 0) continue;
         unsigned char *seen = calloc((size_t)nlean_dependency_decls, 1);
         if (!seen) exit(2);
-        dependency_trace_elaborated(i, declaration, seen);
+        dependency_trace_elaborated(i, matches[i], seen);
         free(seen);
     }
+    if (needs_fallback) dependency_add_fallback_edges();
 }
 
 /* Both graph modes share the cached matrix, indexed by the original graph IDs.
