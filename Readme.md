@@ -154,6 +154,8 @@ Arguments:
 
 For example, run `myne -i examples/basic -f html --lean-analysis --serve` to preview both features. Myne uses `lean` for standalone sources and `lake env lean` in a Lake project. Build imported modules first (for example, with `lake build`); Myne does not run that step for you. These flags apply to HTML output, including the HTML part of `-f both`. A TeX-only build skips Lean analysis.
 
+During analysis, Myne shows how many Lean files have finished, which file is running, and a progress bar. The total counts only files Myne sends to Lean. After the first file finishes, Myne estimates the time left from the average time per completed file; large proofs can take longer.
+
 To make `--lean-analysis` the default for a project, set both options in `myne.toml`:
 
 ```toml

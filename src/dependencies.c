@@ -477,17 +477,69 @@ static void dependency_trace_elaborated(int root, int declaration, unsigned char
     }
 }
 
+static double analysis_time(void) {
+#ifdef _WIN32
+    return GetTickCount64() / 1000.0;
+#else
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now)) return -1;
+    return now.tv_sec + now.tv_nsec / 1e9;
+#endif
+}
+
+static int can_redraw_progress(void) {
+#ifdef _WIN32
+    DWORD mode;
+    return GetConsoleMode(GetStdHandle(STD_ERROR_HANDLE), &mode) &&
+           (mode & ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+#else
+    const char *term = getenv("TERM");
+    return isatty(fileno(stderr)) && term && strcmp(term, "dumb");
+#endif
+}
+
+static void analysis_progress(int done, int total, const char *next, double start, int redraw) {
+    /* End each update with a newline so Lean errors appear on their own line. */
+    if (redraw && done) fputs("\033[F\033[2K", stderr);
+    int filled = 16 * done / total;
+    fprintf(stderr, "myne: Lean analysis [%.*s%.*s] %d/%d files (%d%%)",
+            filled, "################", 16 - filled, "................",
+            done, total, 100 * done / total);
+    if (next) {
+        if (done && start >= 0) {
+            double elapsed = analysis_time() - start;
+            if (elapsed >= 0) {
+                double remaining = elapsed * (total - done) / done;
+                fprintf(stderr, ", ~%.0fs left", remaining < 1 ? 1.0 : remaining);
+            }
+        }
+        fprintf(stderr, ": %s", next);
+    }
+    fputc('\n', stderr);
+    fflush(stderr);
+}
+
 void dependency_elaborate(void) {
+    if (failed) return;
     int with_deps = elaborated_dependency_graph && ndependency_nodes;
     unsigned char rendered[MAX_FILES] = {0};
     for (int i = 0; i < nsegs; i++) {
         if (segs[i].kind == SEG_CODE && segs[i].file >= 0) rendered[segs[i].file] = 1;
     }
-    for (int file = 0; file < nfiles && !failed; file++) {
-        if (!files[file].lean || (!with_deps && !rendered[file])) continue;
-        dependency_elaborate_file(file, with_deps);
+    int queue[MAX_FILES], total = 0;
+    for (int file = 0; file < nfiles; file++) {
+        if (files[file].lean && (with_deps || rendered[file])) queue[total++] = file;
     }
-    if (failed || !with_deps) return;
+    double start = analysis_time();
+    int redraw = can_redraw_progress();
+    for (int done = 0; done < total; done++) {
+        int file = queue[done];
+        analysis_progress(done, total, files[file].rel, start, redraw);
+        dependency_elaborate_file(file, with_deps);
+        if (failed) return;
+    }
+    if (total) analysis_progress(total, total, NULL, start, redraw);
+    if (!with_deps) return;
     for (int i = 0; i < ndependency_nodes; i++) {
         DependencyNode *node = &dependency_nodes[i];
         int match = -1, exact = -1;

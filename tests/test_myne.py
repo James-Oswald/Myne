@@ -23,6 +23,26 @@ def run(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
 
 class MyneTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
+    def test_lean_analysis_progress_counts_only_analyzed_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base / "myne.toml").write_text('root = "main.tex"\n')
+            (base / "main.tex").write_text("\\input{A.lean}\n\\input{B.lean}\n")
+            for name in ("A", "B", "Unused"):
+                (base / f"{name}.lean").write_text(
+                    f"/-- Proof {name}. -/\ntheorem proof{name} : True := by trivial\n"
+                )
+
+            result = run("--lean-analysis", cwd=base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = [line for line in result.stderr.splitlines() if "Lean analysis [" in line]
+            self.assertEqual(len(lines), 3, result.stderr)
+            self.assertIn("0/2 files (0%): A.lean", lines[0])
+            self.assertRegex(lines[1], r"1/2 files \(50%\), ~\d+s left: B\.lean")
+            self.assertIn("2/2 files (100%)", lines[2])
+            self.assertNotIn("\x1b", result.stderr)
+
+    @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
     def test_lean_hover_opt_in_unicode_crlf_and_tactic_goals(self) -> None:
         class HintParser(HTMLParser):
             def __init__(self) -> None:
@@ -569,7 +589,10 @@ assert.deepStrictEqual(mobileHidden(), [false,true,true,true,false]);
                         self.assertLess(time.monotonic(), deadline, "Lean failure was not reported")
                         time.sleep(0.1)
                     time.sleep(1.2)
-                    self.assertEqual(log.read_text().count("Lean elaboration failed"), 1)
+                    report = log.read_text()
+                    self.assertEqual(report.count("Lean elaboration failed"), 1)
+                    self.assertIn("0/1 files (0%): main.lean", report)
+                    self.assertNotIn("(100%)", report)
                 finally:
                     proc.terminate()
                     proc.wait(timeout=5)
