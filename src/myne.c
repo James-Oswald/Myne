@@ -244,10 +244,7 @@ static int build(int compile_pdf) {
     if (strcmp(format, "tex")) {
         write_html(html);
         if (!failed) {
-            char *dummy = join(stage, "unused");
-            project_assets("", html, dummy, 0);
-            remove_tree(dummy);
-            free(dummy);
+            project_assets("", html, NULL, 0);
         }
         if (!failed) {
             char *final = join(output, "html");
@@ -265,10 +262,7 @@ static int build(int compile_pdf) {
     if (!failed && strcmp(format, "html")) {
         write_tex(tex);
         if (!failed) {
-            char *dummy = join(stage, "unused");
-            project_assets("", dummy, tex, 0);
-            remove_tree(dummy);
-            free(dummy);
+            project_assets("", NULL, tex, 0);
         }
     }
     if (!failed && compile_pdf) {

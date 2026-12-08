@@ -115,6 +115,22 @@ class DocumentCorrectnessTests(unittest.TestCase):
             self.assertNotEqual(invalid_format.returncode, 0)
             self.assertIn(".lean or .tex", invalid_format.stderr)
 
+    def test_assets_are_preserved_in_each_requested_format(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base / "myne.toml").write_text('root = "main.lean"\nformat = "both"\n')
+            (base / "main.lean").write_text("/-! # Example -/\n")
+            assets = base / "figures"
+            assets.mkdir()
+            data = b"<svg xmlns='http://www.w3.org/2000/svg'/>"
+            (assets / "drawing.svg").write_bytes(data)
+            for mode, expected in (("both", ("html", "tex")), ("html", ("html",)), ("tex", ("tex",))):
+                result = run("-f", mode, "-o", mode + "-output", cwd=base)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                for fmt in expected:
+                    self.assertEqual((base / (mode + "-output") / fmt / "figures/drawing.svg").read_bytes(), data)
+                self.assertFalse((base / (mode + "-output") / ".myne-stage").exists())
+
     def test_watch_and_assets_do_not_skip_output_prefix_siblings(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
