@@ -179,6 +179,23 @@ static void *server_thread(void *unused) {
     return NULL;
 }
 
+static int socket_error(void) {
+#ifdef _WIN32
+    return WSAGetLastError();
+#else
+    return errno;
+#endif
+}
+
+static void report_socket_error(const char *operation, int error) {
+#ifdef _WIN32
+    fprintf(stderr, "%s: Winsock error %d\n", operation, error);
+#else
+    errno = error;
+    perror(operation);
+#endif
+}
+
 int start_server(void) {
 #ifndef _WIN32
     signal(SIGPIPE, SIG_IGN);
@@ -190,26 +207,56 @@ int start_server(void) {
         return -1;
     }
 #endif
-    myne_socket fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd == SOCKET_INVALID) {
-        perror("socket");
-        return -1;
-    }
-    int yes = 1;
-#ifdef _WIN32
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&yes, sizeof(yes));
-#else
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
-#endif
     struct sockaddr_in addr = {0};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     addr.sin_port = htons((unsigned short)port);
-    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) || listen(fd, 16)) {
-        perror("myne serve");
+    myne_socket fd;
+    for (;;) {
+        fd = socket(AF_INET, SOCK_STREAM, 0);
+        if (fd == SOCKET_INVALID) {
+            report_socket_error("socket", socket_error());
+            return -1;
+        }
+        int yes = 1;
+#ifdef _WIN32
+        /* SO_REUSEADDR on Windows can allow binding an occupied port. */
+        if (setsockopt(fd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (const char *)&yes, sizeof(yes))) {
+            report_socket_error("setsockopt", socket_error());
+            socket_close(fd);
+            return -1;
+        }
+#else
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+#endif
+        if (!bind(fd, (struct sockaddr *)&addr, sizeof(addr)) && !listen(fd, 16)) {
+            break;
+        }
+        int error = socket_error();
+        socket_close(fd);
+#ifdef _WIN32
+        int occupied = error == WSAEADDRINUSE || error == WSAEACCES;
+#else
+        int occupied = error == EADDRINUSE;
+#endif
+        if (!occupied || !addr.sin_port) {
+            report_socket_error("myne serve", error);
+            return -1;
+        }
+        fprintf(stderr, "myne: port %d unavailable; selecting another port\n", port);
+        addr.sin_port = 0; /* Ask the operating system for an available port. */
+    }
+#ifdef _WIN32
+    int addr_len = sizeof(addr);
+#else
+    socklen_t addr_len = sizeof(addr);
+#endif
+    if (getsockname(fd, (struct sockaddr *)&addr, &addr_len)) {
+        report_socket_error("getsockname", socket_error());
         socket_close(fd);
         return -1;
     }
+    port = ntohs(addr.sin_port);
     myne_socket *arg = xmalloc(sizeof(myne_socket));
     *arg = fd;
     pthread_t thread;

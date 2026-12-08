@@ -5,6 +5,7 @@ from html.parser import HTMLParser
 import http.client
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import subprocess
@@ -1380,6 +1381,43 @@ assert.deepStrictEqual(mobileHidden(), [false,true,true,true,false]);
         finally:
             proc.terminate()
             proc.wait(timeout=5)
+
+    def test_serve_falls_back_when_port_is_occupied(self) -> None:
+        with tempfile.TemporaryDirectory() as temp, socket.socket() as occupied:
+            base = Path(temp)
+            (base / "myne.toml").write_text('root = "main.lean"\n')
+            (base / "main.lean").write_text("/-! # Alternate port -/\n")
+            occupied.bind(("127.0.0.1", 0))
+            occupied.listen()
+            requested = occupied.getsockname()[1]
+            log = base / "serve.log"
+            with log.open("w") as stderr:
+                proc = subprocess.Popen([str(MYNE), "--serve", "--port", str(requested)],
+                                        cwd=base, stdout=subprocess.DEVNULL, stderr=stderr)
+                try:
+                    deadline = time.monotonic() + 5
+                    while True:
+                        output = log.read_text()
+                        match = re.search(r"serving http://127\.0\.0\.1:(\d+)/", output)
+                        if match:
+                            break
+                        self.assertIsNone(proc.poll(), output)
+                        self.assertLess(time.monotonic(), deadline, output)
+                        time.sleep(0.1)
+                    actual = int(match.group(1))
+                    self.assertNotEqual(actual, requested)
+                    self.assertIn(f"port {requested} unavailable", output)
+                    conn = http.client.HTTPConnection("127.0.0.1", actual, timeout=1)
+                    try:
+                        conn.request("GET", "/")
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, 200)
+                        self.assertIn("Alternate port", response.read().decode())
+                    finally:
+                        conn.close()
+                finally:
+                    proc.terminate()
+                    proc.wait(timeout=5)
 
     def test_watch_and_serve_refresh(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
