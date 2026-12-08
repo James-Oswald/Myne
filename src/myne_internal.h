@@ -68,6 +68,9 @@ char *myne_realpath(const char *path, char *resolved);
 enum { SEG_TEXT, SEG_CODE, SEG_BOX_OPEN, SEG_BOX_CLOSE, SEG_APPENDIX_START };
 
 enum { LEAN_CODE, LEAN_DEF, LEAN_LEMMA, LEAN_THEOREM, LEAN_COROLLARY };
+typedef enum {
+    REVIEW_NOT_RECORDED, REVIEW_PENDING, REVIEW_REVIEWED, REVIEW_CHANGES_REQUESTED
+} HumanReviewStatus;
 
 /* Buffers own their storage. The document arrays are reset before each build. */
 typedef struct {
@@ -88,6 +91,7 @@ typedef struct {
     char *raw_name, *label;
     int file, capture, declaration_kind;
     size_t source_offset;
+    HumanReviewStatus statement_review, proof_review;
 } Segment;
 
 typedef struct {
@@ -147,6 +151,7 @@ extern char *root, *format, *style, *tex_root, *page_heading, *bibcfg[64];
 extern int nbibcfg;
 extern int live, port, failed, root_index, tex_root_index;
 extern int dark_mode_toggle, page_heading_level, web_table_of_contents;
+extern int web_show_human_review;
 extern int web_reference_publication_venue, web_reference_editors;
 extern int web_reference_editors_only_without_authors;
 extern int web_reference_et_al_after;
