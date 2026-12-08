@@ -311,7 +311,10 @@ static int build(int compile_pdf) {
 static void usage(void) {
     puts("Usage: myne [-i root|project-dir] [-f html|tex|both] [-o outputDir] [-s style] [--config "
          "file] "
-         "[--elaborated-deps] [--lean-hover] [--pdf] [--watch] [--serve] [--port N]");
+         "[--lean-hover] [--elaborated-deps] [--lean-analysis] [--pdf] [--watch] [--serve] [--port N]\n"
+         "  --lean-hover       Show inferred types and tactic goals in HTML.\n"
+         "  --elaborated-deps  Build the HTML dependency graph from Lean's elaborated declarations.\n"
+         "  --lean-analysis    Enable both features with one Lean pass per source file.");
 }
 
 int main(int argc, char **argv) {
@@ -421,6 +424,9 @@ int main(int argc, char **argv) {
             elaborated_dependency_graph = 1;
         } else if (!strcmp(a, "--lean-hover")) {
             lean_hover_enabled = 1;
+        } else if (!strcmp(a, "--lean-analysis")) {
+            lean_hover_enabled = 1;
+            elaborated_dependency_graph = 1;
         } else if (!strcmp(a, "--serve")) {
             serve = watch = live = 1;
         } else if (!strcmp(a, "-h") || !strcmp(a, "--help")) {

@@ -63,6 +63,7 @@ class MyneTests(unittest.TestCase):
                 "  · exact a\n"
                 "/-- A dependency on keep. -/\n"
                 "theorem next (a : True) : True ∧ True := keep True a\n"
+                '#eval IO.FS.withFile "passes.log" .append fun f => f.putStrLn "Main"\n'
             )
             (base / "Main.lean").write_bytes(source.replace("\n", "\r\n").encode("utf-8"))
 
@@ -72,11 +73,19 @@ class MyneTests(unittest.TestCase):
             self.assertNotIn("data-lean-type", page.read_text(encoding="utf-8"))
             default_tex = (base / "out/tex/Main.tex").read_bytes()
 
-            hover = run("--lean-hover", "--elaborated-deps", cwd=base)
-            self.assertEqual(hover.returncode, 0, hover.stderr)
+            passes = base / "passes.log"
+            self.assertFalse(passes.exists())
+            for flags in (("--lean-analysis",), ("--lean-hover", "--elaborated-deps")):
+                with self.subTest(flags=flags):
+                    result = run(*flags, cwd=base)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(passes.read_text().splitlines(), ["Main"])
+                    passes.unlink()
+                    self.assertIn("data-lean-goals", page.read_text(encoding="utf-8"))
+                    graph = (base / "out/html/dependencies.html").read_text(encoding="utf-8")
+                    self.assertIn("This graph uses Lean's elaborated types", graph)
+                    self.assertIn('<path class=dependency-edge data-from=', graph)
             self.assertEqual(default_tex, (base / "out/tex/Main.tex").read_bytes())
-            graph = (base / "out/html/dependencies.html").read_text(encoding="utf-8")
-            self.assertIn('<path class=dependency-edge data-from=', graph)
             document = HintParser()
             document.feed(page.read_text(encoding="utf-8"))
             self.assertTrue(document.hints)

@@ -33,7 +33,12 @@ def main (args : List String) : IO UInt32 := do
   let opts := Elab.async.set {} false
   let (header, parserState, messages) ← Parser.parseHeader inputCtx
   let mainModule ← moduleNameOfFileName original none
+  unsafe enableInitializersExecution
   let (env, messages) ← processHeader header opts messages inputCtx (mainModule := mainModule)
+  if messages.hasErrors then
+    for message in messages.toList do
+      IO.eprint (← message.toString)
+    return 1
   let state ← IO.processCommands inputCtx parserState (Command.mkState env messages opts)
   let messages := state.commandState.messages
   if messages.hasErrors then

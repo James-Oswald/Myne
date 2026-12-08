@@ -24,6 +24,14 @@ inputs:
     description: Use Lean to calculate precise declaration dependencies when building the site.
     required: false
     default: 'false'
+  lean-hover:
+    description: Show inferred types and tactic goals in the generated HTML.
+    required: false
+    default: 'false'
+  lean-analysis:
+    description: Enable Lean hover and elaborated dependencies together.
+    required: false
+    default: 'false'
   upload-pages-artifact:
     description: Upload the generated HTML for a later actions/deploy-pages step.
     required: false
@@ -80,6 +88,8 @@ runs:
         BUILD_PDF: ${{ inputs.build-pdf }}
         TEX_MAIN_FILE: ${{ inputs.tex-main-file }}
         ELABORATED_DEPS: ${{ inputs.elaborated-deps }}
+        LEAN_HOVER: ${{ inputs.lean-hover }}
+        LEAN_ANALYSIS: ${{ inputs.lean-analysis }}
       run: |
         set -euo pipefail
         project_dir="$PROJECT_DIRECTORY"
@@ -111,6 +121,12 @@ runs:
         extra_args=()
         if [[ "$ELABORATED_DEPS" == true ]]; then
           extra_args+=(--elaborated-deps)
+        fi
+        if [[ "$LEAN_HOVER" == true ]]; then
+          extra_args+=(--lean-hover)
+        fi
+        if [[ "$LEAN_ANALYSIS" == true ]]; then
+          extra_args+=(--lean-analysis)
         fi
 
         "$MYNE_SOURCE/bin/myne" \

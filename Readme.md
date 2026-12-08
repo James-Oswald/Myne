@@ -23,13 +23,15 @@ To render and compile all example projects, run `make pdfs` from the repository 
 
 Generated pages are under `out/html/`, and compile-ready TeX plus local assets are under `out/tex/`. `-f html`, `-f tex`, or `-f both` selects which directory is generated. `--watch` rebuilds on source and asset changes. `--serve` implies watch mode and serves HTML at `http://127.0.0.1:8000/`, with automatic browser refresh. Serving honors the manifest's format: with `format = "both"`, Myne runs `latexmk` after each build, puts the PDF beside the generated TeX root, and serves it through the PDF link. `latexmk` must be on `PATH`; compilation failures are reported; successful HTML output may still refresh, while the last successful TeX/PDF output is preserved. Use `-f html --serve` for HTML-only previews or `--port N` to choose a preferred port. If the port is occupied, Myne automatically selects an available port and prints the actual URL. Pass `--pdf` to compile the PDF in a one-shot TeX or combined build.
 
-Run `myne [-i root|project-directory] [-f html|tex|both] [-o outputDir] [-s plain|verso|hutter|custom.css] [--config file] [--elaborated-deps] [--lean-hover] [--pdf] [--watch] [--serve] [--port N]`. The root and custom CSS paths are relative to the manifest directory. `bibliography` accepts a `.bib` path or an array of paths. Web options belong under `[web]`; reference-specific options belong under `[web.references]`. `pageHeading` controls the deepest heading level that starts a web page and defaults to `section`. Web contents lists are enabled by default: the title page links to top-level pages, and section pages link to their immediate child pages. Set `tableOfContents = false` to hide them. LaTeX `\title` and `\author` commands appear on the web title page, followed by an `abstract` environment under an Abstract heading. References use their own top-level web page in multipage documents and remain inline in single-page documents. Publication venues are included by default. Editors are included by default only for entries without authors, where they act as the primary contributors. The contents list appears after the page's other content. The persistent light/dark slider appears at the bottom right by default; set `darkModeToggle = false` under `[web]` to hide it. `commandMap` performs literal replacements for HTML rendering only. Normal builds process Lean source text without invoking the Lean elaborator. For HTML, unsupported LaTeX commands and their braced arguments are omitted.
+Run `myne [-i root|project-directory] [-f html|tex|both] [-o outputDir] [-s plain|verso|hutter|custom.css] [--config file] [--lean-hover] [--elaborated-deps] [--lean-analysis] [--pdf] [--watch] [--serve] [--port N]`. The root and custom CSS paths are relative to the manifest directory. `bibliography` accepts a `.bib` path or an array of paths. Web options belong under `[web]`; reference-specific options belong under `[web.references]`. `pageHeading` controls the deepest heading level that starts a web page and defaults to `section`. Web contents lists are enabled by default: the title page links to top-level pages, and section pages link to their immediate child pages. Set `tableOfContents = false` to hide them. LaTeX `\title` and `\author` commands appear on the web title page, followed by an `abstract` environment under an Abstract heading. References use their own top-level web page in multipage documents and remain inline in single-page documents. Publication venues are included by default. Editors are included by default only for entries without authors, where they act as the primary contributors. The contents list appears after the page's other content. The persistent light/dark slider appears at the bottom right by default; set `darkModeToggle = false` under `[web]` to hide it. `commandMap` performs literal replacements for HTML rendering only. Normal builds process Lean source text without invoking the Lean elaborator. For HTML, unsupported LaTeX commands and their braced arguments are omitted.
 
 ## GitHub Actions
 
 Use the [Myne build action](.github/actions/build-myne/action.yml) in a workflow to compile a project into static HTML. It checks out and builds Myne, then provides the generated site's absolute path as the `site-directory` output. Set `upload-pages-artifact: true` to upload that directory for GitHub Pages. Set `project-directory` to the folder containing your Myne project; optionally set `config-file` (relative to that folder) and `output-directory` (relative to the repository workspace, default `out`). The HTML is written to `<output-directory>/html`.
 
-To include a PDF, set `build-pdf: true` and `tex-main-file` to the main TeX file Myne generates (for example, `Final.tex`). The action generates HTML and TeX together, compiles the TeX with a prebuilt TeX Live container, copies the PDF into the HTML site, fixes the PDF links, and exposes its path as `pdf-file`. The PDF is included when `upload-pages-artifact` is true. The TeX container is downloaded on the runner; TeX packages are not installed with `apt-get` on each build. Set `elaborated-deps: true` if the dependency graph should use Lean elaboration; this requires Lean or Lake to be available in the job before invoking the action. PDF builds require an Ubuntu runner with Docker and an output directory inside the workspace.
+To include a PDF, set `build-pdf: true` and `tex-main-file` to the main TeX file Myne generates (for example, `Final.tex`). The action generates HTML and TeX together, compiles the TeX with a prebuilt TeX Live container, copies the PDF into the HTML site, fixes the PDF links, and exposes its path as `pdf-file`. The PDF is included when `upload-pages-artifact` is true. The TeX container is downloaded on the runner; TeX packages are not installed with `apt-get` on each build. PDF builds require an Ubuntu runner with Docker and an output directory inside the workspace.
+
+Set `lean-analysis: true` to include both Lean hover information and elaborated dependencies, or enable just one with `lean-hover: true` or `elaborated-deps: true`. Install the project’s Lean toolchain and build its imported modules before running the action.
 
 ```yaml
 - uses: James-Oswald/Myne/.github/actions/build-myne@main
@@ -38,7 +40,7 @@ To include a PDF, set `build-pdf: true` and `tex-main-file` to the main TeX file
     output-directory: myne-out
     build-pdf: true
     tex-main-file: Final.tex
-    elaborated-deps: true
+    lean-analysis: true
     upload-pages-artifact: true
 ```
 
@@ -133,18 +135,32 @@ To use Myne from the command line, you can run `myne` command. The command will 
 - `[web.references].editorsOnlyWithoutAuthors` : Show editors only for entries that have no authors. Defaults to `true`; set it to `false` to also show editors after the title of authored works.
 - `[web.references].etAlAfter` : Abbreviate BibTeX author and editor lists longer than this number with “et al.” in web references and textual citations. Defaults to `2` and must be a positive integer.
 - `[web].dependencyGraph` : Use `"basic"` (the default) for fast string matching, or `"elaborated"` to ask Lean for constants in elaborated declaration types and proof terms. `--elaborated-deps` enables the same mode for one build. This slower mode requires Lean (or Lake for a Lake project) and stops the build if Lean reports an error. It connects declarations included in the Myne document; imported constants without a rendered declaration are read during elaboration but are not shown as nodes.
-- `[web].leanHover` : Enable experimental Lean term types and proof states in rendered code blocks, or pass `--lean-hover` for one build. Point to or tab to underlined code to see its inferred type or the goals after that tactic. Escape dismisses the tooltip. Disabled by default; TeX and PDF output are unchanged. This mode elaborates the rendered Lean source with `lean` or `lake env lean`, so build any imported modules first and use it only for trusted projects. Tested with Lean 4.24.0. It shares one elaboration pass per file with the elaborated dependency graph when both are enabled.
+- `[web].leanHover` : Enable experimental Lean term types and proof states in rendered code blocks, or pass `--lean-hover` for one build. Point to or tab to underlined code to see its inferred type or the goals after that tactic. Escape dismisses the tooltip. Disabled by default; TeX and PDF output are unchanged. This mode elaborates the rendered Lean source with `lean` or `lake env lean`, so build any imported modules first and use it only for trusted projects.
 - The web output includes a `dependencies.html` graph of documented Lean definitions, lemmas, theorems, and corollaries when declarations are found. Basic mode infers edges by matching names as strings and displays a visible warning about missed or false dependencies; elaborated mode gets references from Lean. Definitions with no dependents are pruned repeatedly until stable; lemmas, theorems, and corollaries remain. Arrows point from dependencies toward declarations they build. The graph offers a layered layout and a Section panels layout. Layered orders declarations by dependency depth; Section panels places each document section in its own labeled, colored panel with a compact grid of declarations. Cycles are grouped into components. Hovering a node highlights its direct dependencies and shows its `@name`, `@nl` (natural language), and `@formula` annotations when present. Drag nodes to rearrange them, drag the background to pan, and use the zoom, fit, reset, layout, and direction controls. Node colors distinguish definitions, lemmas, theorems, and corollaries. Click once to keep a node selected; right-click or press Escape to clear selection. Double-click opens its declaration. The graph is linked from the page header.
 
 Arguments:
+
 - `-i <input-file-or-project-directory>`: Specifies a Lean4 or LaTeX root file, or loads `myne.toml` from a project directory. Defaults to the root file in the manifest.
 - `-f <format>`: output format. Supports `tex` for LaTeX directory output, `html` for website output, or `both`. Defaults to `html`.
 - `-o <output>`: Specifies the output directory. Defaults to `./out`
 - `-s <style>`: Specifies a CSS style file to be used for web output. This allows customizing the appearance of the generated HTML. Built in styles are specified without the extension, while custom styles should include a path with `.css`
 - `--config <file>`: Read a manifest other than `myne.toml`.
+- `--lean-hover`: Show inferred types for terms and the remaining goals after tactics. In the HTML preview, hover over underlined code or focus it with Tab.
+- `--elaborated-deps`: Build the dependency graph from the constants Lean finds in declaration types and proof terms. This catches references introduced by notation or tactics that the default text search can miss. The graph links declarations shown in the document.
+- `--lean-analysis`: Enable both features. This is equivalent to passing `--lean-hover --elaborated-deps`. Either spelling elaborates each relevant Lean source file once per Myne build and uses that result for both features.
 - `--watch`: Rebuild when project files change.
 - `--serve`: Watch and serve HTML on localhost, with automatic refresh.
 - `--port <number>`: Set the preferred serve port; defaults to 8000. If it is occupied, Myne selects an available port and prints the actual serving URL.
+
+For example, run `myne -i examples/basic -f html --lean-analysis --serve` to preview both features. Myne uses `lean` for standalone sources and `lake env lean` in a Lake project. Build imported modules first (for example, with `lake build`); Myne does not run that step for you. These flags apply to HTML output, including the HTML part of `-f both`. A TeX-only build skips Lean analysis.
+
+To make `--lean-analysis` the default for a project, set both options in `myne.toml`:
+
+```toml
+[web]
+leanHover = true
+dependencyGraph = "elaborated"
+```
 
 #### Latex Support for Web output:
 
