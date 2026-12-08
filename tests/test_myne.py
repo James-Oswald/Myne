@@ -1,6 +1,7 @@
 """End-to-end checks for Myne's examples and mixed-source behavior."""
 from __future__ import annotations
 
+from html.parser import HTMLParser
 import http.client
 import os
 from pathlib import Path
@@ -20,6 +21,81 @@ def run(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
 
 
 class MyneTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
+    def test_lean_hover_opt_in_unicode_crlf_and_tactic_goals(self) -> None:
+        class HintParser(HTMLParser):
+            def __init__(self) -> None:
+                super().__init__()
+                self.stack: list[tuple[str, int | None]] = []
+                self.hints: list[tuple[dict[str, str | None], str]] = []
+
+            def handle_starttag(self, tag, attrs):
+                if tag != "span":
+                    return
+                attrs = dict(attrs)
+                index = None
+                if attrs.get("class") == "lean-hint":
+                    index = len(self.hints)
+                    self.hints.append((attrs, ""))
+                self.stack.append((tag, index))
+
+            def handle_endtag(self, tag):
+                if tag == "span" and self.stack:
+                    self.stack.pop()
+
+            def handle_data(self, data):
+                for _, index in self.stack:
+                    if index is not None:
+                        attrs, text = self.hints[index]
+                        self.hints[index] = attrs, text + data
+
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            config = base / "myne.toml"
+            config.write_text('root = "Main.lean"\nformat = "both"\n')
+            source = (
+                "/-! # Hover α -/\n"
+                "/-- A proof with several steps. -/\n"
+                "theorem keep (α : Prop) (a : α) : α ∧ α := by\n"
+                "  constructor\n"
+                "  · exact id a\n"
+                "  · exact a\n"
+                "/-- A dependency on keep. -/\n"
+                "theorem next (a : True) : True ∧ True := keep True a\n"
+            )
+            (base / "Main.lean").write_bytes(source.replace("\n", "\r\n").encode("utf-8"))
+
+            default = run(cwd=base)
+            self.assertEqual(default.returncode, 0, default.stderr)
+            page = base / "out/html/index.html"
+            self.assertNotIn("data-lean-type", page.read_text(encoding="utf-8"))
+            default_tex = (base / "out/tex/Main.tex").read_bytes()
+
+            hover = run("--lean-hover", "--elaborated-deps", cwd=base)
+            self.assertEqual(hover.returncode, 0, hover.stderr)
+            self.assertEqual(default_tex, (base / "out/tex/Main.tex").read_bytes())
+            graph = (base / "out/html/dependencies.html").read_text(encoding="utf-8")
+            self.assertIn('<path class=dependency-edge data-from=', graph)
+            document = HintParser()
+            document.feed(page.read_text(encoding="utf-8"))
+            self.assertTrue(document.hints)
+            self.assertTrue(all(text.strip() and attrs["tabindex"] == "0"
+                                for attrs, text in document.hints))
+            self.assertTrue(any(text.strip() == "α" and attrs.get("data-lean-type") == "Prop"
+                                for attrs, text in document.hints))
+            self.assertTrue(any(text.strip() == "a" and attrs.get("data-lean-type") == "α"
+                                for attrs, text in document.hints))
+            self.assertTrue(any(text.strip() == "constructor" and
+                                (attrs.get("data-lean-goals") or "").count("⊢ α") == 2
+                                for attrs, text in document.hints))
+            self.assertTrue(any(text.strip() == "exact" and attrs.get("data-lean-goals") == "no goals"
+                                for attrs, text in document.hints))
+
+            config.write_text('root = "Main.lean"\n[web]\nleanHover = true\n')
+            configured = run(cwd=base)
+            self.assertEqual(configured.returncode, 0, configured.stderr)
+            self.assertIn("data-lean-goals", page.read_text(encoding="utf-8"))
+
     def test_tex_bibliography_failure_reports_line_and_refreshes_html(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)

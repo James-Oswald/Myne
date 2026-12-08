@@ -11,7 +11,7 @@ int ndependency_nodes;
 LeanDependencyDecl *lean_dependency_decls;
 int nlean_dependency_decls, lean_dependency_cap;
 unsigned char *elaborated_edges;
-int elaborated_edge_width, elaborated_dependency_graph;
+int elaborated_edge_width, elaborated_dependency_graph, lean_hover_enabled;
 Bib bibs[MAX_BIB];
 int nbibs, ncites;
 Mapping maps[64];

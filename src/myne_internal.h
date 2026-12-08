@@ -4,6 +4,7 @@
 #ifndef _WIN32
 #define _DARWIN_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #endif
 #include <ctype.h>
 #include <dirent.h>
@@ -89,6 +90,7 @@ typedef struct {
     char *doc_name, *doc_nl, *doc_formula;
     char *raw_name, *label;
     int file, capture, declaration_kind;
+    size_t source_offset;
     HumanReviewStatus statement_review, proof_review;
 } Segment;
 
@@ -137,7 +139,7 @@ extern int ndependency_nodes;
 extern LeanDependencyDecl *lean_dependency_decls;
 extern int nlean_dependency_decls, lean_dependency_cap;
 extern unsigned char *elaborated_edges;
-extern int elaborated_edge_width, elaborated_dependency_graph;
+extern int elaborated_edge_width, elaborated_dependency_graph, lean_hover_enabled;
 extern Bib bibs[MAX_BIB];
 extern int nbibs, ncites;
 extern Mapping maps[64];
@@ -168,6 +170,12 @@ int arg_at(const char *s, size_t n, size_t *pos, char **arg);
 int asset(const char *s);
 void ch(Buf *b, char c);
 void clear_project(void);
+void lean_hover_clear(void);
+void lean_hover_parse_line(char *line, int file);
+void lean_hover_sort(int file);
+size_t lean_hover_start(int file, size_t start);
+size_t lean_hover_pick(int file, size_t block_end, size_t pos, size_t limit,
+                       size_t *first, const char **type, const char **goals);
 int copy_file(const char *src, const char *dst);
 void dependency_collect(void);
 char *lean_syntactic_name(const char *source, size_t n);

@@ -223,7 +223,8 @@ static int build(int compile_pdf) {
             return -1;
         }
         dependency_collect();
-        if (elaborated_dependency_graph && ndependency_nodes) dependency_elaborate();
+        if (lean_hover_enabled || (elaborated_dependency_graph && ndependency_nodes))
+            dependency_elaborate();
         if (failed) return -1;
         dependency_prune();
         if (render_html_document()) return -1;
@@ -311,7 +312,7 @@ static int build(int compile_pdf) {
 static void usage(void) {
     puts("Usage: myne [-i root|project-dir] [-f html|tex|both] [-o outputDir] [-s style] [--config "
          "file] "
-         "[--elaborated-deps] [--pdf] [--watch] [--serve] [--port N]");
+         "[--elaborated-deps] [--lean-hover] [--pdf] [--watch] [--serve] [--port N]");
 }
 
 int main(int argc, char **argv) {
@@ -412,6 +413,8 @@ int main(int argc, char **argv) {
             watch = 1;
         } else if (!strcmp(a, "--elaborated-deps")) {
             elaborated_dependency_graph = 1;
+        } else if (!strcmp(a, "--lean-hover")) {
+            lean_hover_enabled = 1;
         } else if (!strcmp(a, "--serve")) {
             serve = watch = live = 1;
         } else if (!strcmp(a, "-h") || !strcmp(a, "--help")) {

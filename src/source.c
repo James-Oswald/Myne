@@ -398,6 +398,7 @@ static void segment(int kind, const char *s, size_t n) {
     target[*count].raw_name = NULL;
     target[*count].label = NULL;
     target[*count].file = -1;
+    target[*count].source_offset = 0;
     target[*count].capture = 0;
     target[*count].declaration_kind = LEAN_CODE;
     target[*count].statement_review = REVIEW_NOT_RECORDED;
@@ -683,6 +684,7 @@ void flatten(int id, int depth) {
                 Segment *code = appendix_capture ? &appendix_segs[nappendix_segs - 1]
                                                  : &segs[nsegs - 1];
                 code->file = id;
+                code->source_offset = begin;
                 code->declaration_kind = declaration;
                 code->doc_name = hover_name;
                 code->doc_nl = hover_nl;
