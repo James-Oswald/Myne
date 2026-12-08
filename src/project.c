@@ -487,9 +487,9 @@ void clear_project(void) {
     free(lean_dependency_decls);
     lean_dependency_decls = NULL;
     nlean_dependency_decls = lean_dependency_cap = 0;
-    free(elaborated_edges);
-    elaborated_edges = NULL;
-    elaborated_edge_width = 0;
+    free(dependency_edge_cache);
+    dependency_edge_cache = NULL;
+    dependency_edge_width = 0;
     for (int i = 0; i < nbibs; i++) {
         free(bibs[i].key);
         free(bibs[i].author);

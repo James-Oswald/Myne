@@ -430,7 +430,7 @@ static void dependency_trace_elaborated(int root, int declaration, unsigned char
         }
         if (documented >= 0) {
             if (documented != root)
-                elaborated_edges[(size_t)root * elaborated_edge_width + documented] = 1;
+                dependency_edge_cache[(size_t)root * dependency_edge_width + documented] = 1;
             continue;
         }
         int helper = dependency_decl_index(used, decl->file);
@@ -464,9 +464,9 @@ void dependency_elaborate(void) {
         }
         node->resolved_name = xstrdup(lean_dependency_decls[match].name);
     }
-    elaborated_edge_width = ndependency_nodes;
-    elaborated_edges = calloc((size_t)ndependency_nodes * ndependency_nodes, 1);
-    if (!elaborated_edges) exit(2);
+    dependency_edge_width = ndependency_nodes;
+    dependency_edge_cache = calloc((size_t)ndependency_nodes * ndependency_nodes, 1);
+    if (!dependency_edge_cache) exit(2);
     for (int i = 0; i < ndependency_nodes; i++) {
         int declaration = dependency_decl_index(dependency_nodes[i].resolved_name,
                                                 dependency_nodes[i].file);
@@ -482,21 +482,21 @@ void dependency_elaborate(void) {
  * by clear_project, including on watch-mode rebuilds. */
 int dependency_edge(int from, int to) {
     if (from == to) return 0;
-    if (elaborated_edges)
-        return elaborated_edges[(size_t)dependency_nodes[from].graph_id * elaborated_edge_width +
+    if (dependency_edge_cache)
+        return dependency_edge_cache[(size_t)dependency_nodes[from].graph_id * dependency_edge_width +
                                 dependency_nodes[to].graph_id];
     return dependency_uses(dependency_nodes[from].source, dependency_nodes[to].name);
 }
 
 static void dependency_cache_basic(void) {
-    if (!ndependency_nodes || elaborated_edges || elaborated_dependency_graph) return;
-    elaborated_edge_width = ndependency_nodes;
-    elaborated_edges = calloc((size_t)ndependency_nodes * ndependency_nodes, 1);
-    if (!elaborated_edges) exit(2);
+    if (!ndependency_nodes || dependency_edge_cache || elaborated_dependency_graph) return;
+    dependency_edge_width = ndependency_nodes;
+    dependency_edge_cache = calloc((size_t)ndependency_nodes * ndependency_nodes, 1);
+    if (!dependency_edge_cache) exit(2);
     for (int i = 0; i < ndependency_nodes; i++) {
         for (int j = 0; j < ndependency_nodes; j++) {
             if (i != j && dependency_uses(dependency_nodes[i].source, dependency_nodes[j].name)) {
-                elaborated_edges[(size_t)i * elaborated_edge_width + j] = 1;
+                dependency_edge_cache[(size_t)i * dependency_edge_width + j] = 1;
             }
         }
     }
