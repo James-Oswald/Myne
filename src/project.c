@@ -234,7 +234,8 @@ char *read_all(const char *path) {
     }
     if (ferror(f)) {
         free(b.s);
-        b.s = NULL;
+        fclose(f);
+        return NULL;
     }
     fclose(f);
     return b.s ? b.s : xstrdup("");
@@ -356,83 +357,6 @@ char *resolve(const char *from, const char *ref) {
     return r;
 }
 
-/* Read a balanced brace argument, preserving nested groups. */
-int arg_at(const char *s, size_t n, size_t *pos, char **arg) {
-    size_t i = *pos;
-    while (i < n && isspace((unsigned char)s[i])) {
-        i++;
-    }
-    if (i >= n || s[i] != '{') {
-        return 0;
-    }
-    size_t start = ++i;
-    int depth = 1;
-    while (i < n && depth) {
-        if (s[i] == '\\' && i + 1 < n) {
-            i += 2;
-            continue;
-        }
-        if (s[i] == '{') {
-            depth++;
-        }
-        if (s[i] == '}') {
-            depth--;
-        }
-        i++;
-    }
-    if (depth) {
-        return 0;
-    }
-    *arg = slice(s + start, i - start - 1);
-    *pos = i;
-    return 1;
-}
-
-int include_at(const char *s, size_t n, size_t i, size_t *end, char **arg) {
-    size_t k = 0;
-    if (i + 6 <= n && !memcmp(s + i, "\\input", 6)) {
-        k = 6;
-    }
-    if (i + 8 <= n && !memcmp(s + i, "\\include", 8)) {
-        k = 8;
-    }
-    if (!k || (i + k < n && isalpha((unsigned char)s[i + k]))) {
-        return 0;
-    }
-    size_t p = i + k;
-    if (!arg_at(s, n, &p, arg)) {
-        return 0;
-    }
-    *end = p;
-    return 1;
-}
-
-int graphic_at(const char *s, size_t n, size_t i, size_t *end, char **arg) {
-    if (i + 16 > n || memcmp(s + i, "\\includegraphics", 16)) {
-        return 0;
-    }
-    size_t p = i + 16;
-    if (p < n && isalpha((unsigned char)s[p])) {
-        return 0;
-    }
-    while (p < n && isspace((unsigned char)s[p])) {
-        p++;
-    }
-    if (p < n && s[p] == '[') {
-        while (p < n && s[p] != ']') {
-            p++;
-        }
-        if (p < n) {
-            p++;
-        }
-    }
-    if (!arg_at(s, n, &p, arg)) {
-        return 0;
-    }
-    *end = p;
-    return 1;
-}
-
 int file_index(const char *rel) {
     for (int i = 0; i < nfiles; i++) {
         if (!strcmp(files[i].rel, rel)) {
@@ -464,8 +388,11 @@ int gather(const char *rel, int for_tex) {
         f->rel = xstrdup(rel);
         f->lean = ends(rel, ".lean");
         char *path = join(basedir, rel);
-        f->data = read_all(path);
-        f->stamp = stamp(path);
+        struct stat st;
+        if (!stat(path, &st) && S_ISREG(st.st_mode)) {
+            f->data = read_all(path);
+            f->stamp = stamp(path);
+        }
         free(path);
         if (!f->data) {
             die("cannot read %s", rel);
@@ -476,33 +403,32 @@ int gather(const char *rel, int for_tex) {
     f->state = 1;
     f->for_tex = for_tex;
     const char *s = f->data;
-    size_t n = strlen(s);
-    for (size_t i = 0; i < n;) {
-        if (!f->lean && s[i] == '%' && (i == 0 || s[i - 1] != '\\')) {
-            while (i < n && s[i] != '\n') {
+    size_t n = strlen(s), cursor = 0, start, limit;
+    while (document_text_next(f, n, &cursor, &start, &limit)) {
+        for (size_t i = start; i < limit;) {
+            if (s[i] == '%' && !tex_is_escaped(s, i)) {
+                while (i < limit && s[i] != '\n') i++;
+                continue;
+            }
+            size_t end;
+            char *ref = NULL;
+            if (s[i] == '\\' && include_at(s, limit, i, &end, &ref)) {
+                char *child = resolve(rel, ref);
+                if (!child) {
+                    die("missing include %s from %s", ref, rel);
+                } else {
+                    gather(child, for_tex);
+                    free(child);
+                }
+                free(ref);
+                i = end;
+                if (failed) return -1;
+            } else {
                 i++;
             }
-            continue;
-        }
-        size_t end;
-        char *ref = NULL;
-        if (s[i] == '\\' && include_at(s, n, i, &end, &ref)) {
-            char *child = resolve(rel, ref);
-            if (!child) {
-                die("missing include %s from %s", ref, rel);
-            } else {
-                gather(child, for_tex);
-                free(child);
-            }
-            free(ref);
-            i = end;
-            if (failed) {
-                return -1;
-            }
-        } else {
-            i++;
         }
     }
+    if (failed) return -1;
     f->state = 2;
     return id;
 }
@@ -607,15 +533,35 @@ static char *config_equals(char *line) {
     return NULL;
 }
 
+/* Strip an inline TOML comment, preserving quoted '#' characters. */
+static void config_strip_comment(char *line) {
+    char quote = 0;
+    int escaped = 0;
+    for (char *p = line; *p; p++) {
+        if (quote) {
+            if (escaped) escaped = 0;
+            else if (*p == '\\' && quote == '"') escaped = 1;
+            else if (*p == quote) quote = 0;
+        } else if (*p == '"' || *p == '\'') {
+            quote = *p;
+        } else if (*p == '#') {
+            *p = 0;
+            return;
+        }
+    }
+}
+
 /* Parse the documented manifest keys and mapping tables. */
 void load_config(const char *path) {
     char *data = read_all(path);
     if (!data) {
+        die("cannot read config %s", path);
         return;
     }
     enum { CONFIG_MAIN, CONFIG_COMMAND_MAP, CONFIG_DECLARATION_MAP,
            CONFIG_WEB_REFERENCES } table = CONFIG_MAIN;
     for (char *line = strtok(data, "\n"); line; line = strtok(NULL, "\n")) {
+        config_strip_comment(line);
         char *p = trim(line);
         if (!*p || *p == '#') {
             continue;

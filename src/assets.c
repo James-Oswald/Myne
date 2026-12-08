@@ -142,7 +142,7 @@ void project_assets(const char *rel, const char *html, const char *tex, int dept
                 && !is_reparse_point(path)
 #endif
                 && S_ISDIR(st.st_mode)) {
-                if (strncmp(path, output, strlen(output)) && strcmp(e->d_name, "vendor")) {
+                if (strcmp(path, output) && strcmp(e->d_name, "vendor")) {
                     project_assets(child, html, tex, depth + 1);
                 }
             } else if (!lstat(path, &st)

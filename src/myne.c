@@ -158,6 +158,11 @@ static int gather_root(const char *name, const char *kind, int for_tex) {
         die("%s is missing or outside the project: %s", kind, name);
         return -1;
     }
+    if (!ends(rel, ".lean") && !ends(rel, ".tex")) {
+        die("%s must name a .lean or .tex file: %s", kind, name);
+        free(rel);
+        return -1;
+    }
     int index = gather(rel, for_tex);
     free(rel);
     return index;
@@ -382,7 +387,7 @@ int main(int argc, char **argv) {
 #endif
     for (int i = 1; i < argc; i++) {
         char *a = argv[i];
-        if (!strcmp(a, "--config")) {
+        if (!strcmp(a, "--config") && i + 1 < argc) {
             i++;
             continue;
         }
@@ -404,7 +409,14 @@ int main(int argc, char **argv) {
             } else if (!strcmp(a, "-s")) {
                 style = v;
             } else {
-                port = atoi(v);
+                char *end;
+                errno = 0;
+                long parsed = strtol(v, &end, 10);
+                if (errno || end == v || *end || parsed < 1 || parsed > 65535) {
+                    die("invalid port %s", v);
+                    return 1;
+                }
+                port = (int)parsed;
             }
         } else if (!strcmp(a, "--pdf")) {
             pdf = 1;
@@ -455,6 +467,19 @@ int main(int argc, char **argv) {
         snprintf(output, sizeof(output), "%s", absolute);
         free(absolute);
     }
+    char resolved_output[PATH_MAX];
+    struct stat output_stat;
+    if (mkdirs(output) || !realpath(output, resolved_output) ||
+        stat(resolved_output, &output_stat) || !S_ISDIR(output_stat.st_mode)) {
+        die("cannot create output directory %s", output);
+        return 1;
+    }
+    if (!strcmp(resolved_output, basedir)) {
+        die("outputDir must be a separate directory from the project root");
+        return 1;
+    }
+    snprintf(output, sizeof(output), "%s", resolved_output);
+    unsigned long long previous = watch ? fingerprint_dir("", 0) : 0;
     int compile_pdf = pdf || (watch && !strcmp(format, "both"));
     if (build(compile_pdf)) {
         if (!watch) {
@@ -471,7 +496,6 @@ int main(int argc, char **argv) {
     if (!watch) {
         return 0;
     }
-    unsigned long long previous = fingerprint_dir("", 0);
     struct timespec delay = {0, 500000000};
     for (;;) {
         nanosleep(&delay, NULL);

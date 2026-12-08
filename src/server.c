@@ -24,7 +24,7 @@ unsigned long long fingerprint_dir(const char *rel, int depth) {
 #endif
             ) {
                 if (S_ISDIR(st.st_mode)) {
-                    if (strncmp(path, output, strlen(output))) {
+                    if (strcmp(path, output)) {
                         h ^= fingerprint_dir(child, depth + 1);
                     }
                 } else if (S_ISREG(st.st_mode) &&
@@ -151,26 +151,28 @@ static void *server_thread(void *unused) {
         char *file = safe ? join(base, pdf_file ? path + 4 : path) : NULL;
         free(base);
         struct stat st;
-        int ok = file && !stat(file, &st) && S_ISREG(st.st_mode);
-        if (!ok) {
+        FILE *f = file && !stat(file, &st) && S_ISREG(st.st_mode) ? fopen(file, "rb") : NULL;
+#ifdef _WIN32
+        int file_fd = f ? _fileno(f) : -1;
+#else
+        int file_fd = f ? fileno(f) : -1;
+#endif
+        if (!f || fstat(file_fd, &st) || !S_ISREG(st.st_mode)) {
             const char *msg = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
             send_all(client, msg, strlen(msg));
         } else {
-            FILE *f = fopen(file, "rb");
-            if (f) {
-                char head[300], buf[16384];
-                int h = snprintf(head, sizeof(head),
-                                 "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: "
-                                 "%lld\r\nCache-Control: no-store\r\n\r\n",
-                                 mime(file), (long long)st.st_size);
-                send_all(client, head, h);
-                size_t len;
-                while ((len = fread(buf, 1, sizeof(buf), f))) {
-                    send_all(client, buf, len);
-                }
-                fclose(f);
+            char head[300], buf[16384];
+            int h = snprintf(head, sizeof(head),
+                             "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: "
+                             "%lld\r\nCache-Control: no-store\r\n\r\n",
+                             mime(file), (long long)st.st_size);
+            send_all(client, head, h);
+            size_t len;
+            while ((len = fread(buf, 1, sizeof(buf), f))) {
+                send_all(client, buf, len);
             }
         }
+        if (f) fclose(f);
         free(file);
         socket_close(client);
     }
@@ -178,6 +180,9 @@ static void *server_thread(void *unused) {
 }
 
 int start_server(void) {
+#ifndef _WIN32
+    signal(SIGPIPE, SIG_IGN);
+#endif
 #ifdef _WIN32
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa)) {

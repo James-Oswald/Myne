@@ -372,7 +372,7 @@ void flatten(int id, int depth);
 static void expand_text(const char *source, const char *s, size_t n, int depth) {
     size_t start = 0;
     for (size_t i = 0; i < n;) {
-        if (s[i] == '%' && (i == 0 || s[i - 1] != '\\')) {
+        if (s[i] == '%' && !tex_is_escaped(s, i)) {
             while (i < n && s[i] != '\n') {
                 i++;
             }
@@ -565,30 +565,13 @@ void flatten(int id, int depth) {
             i = next;
             continue;
         }
-        int doc =
-            i + 3 <= n && s[i] == '/' && s[i + 1] == '-' && (s[i + 2] == '!' || s[i + 2] == '-');
-        if (!doc) {
-            i++;
+        if (!lean_doc_at(s, n, i)) {
+            i = lean_skip_non_doc(s, n, i);
             continue;
         }
         int kind = s[i + 2];
-        size_t start = i + 3, j = start;
-        int nesting = 1;
-        while (j + 1 < n && nesting) {
-            if (s[j] == '/' && s[j + 1] == '-') {
-                nesting++;
-                j += 2;
-            } else if (s[j] == '-' && s[j + 1] == '/') {
-                nesting--;
-                if (!nesting) {
-                    break;
-                }
-                j += 2;
-            } else {
-                j++;
-            }
-        }
-        if (nesting) {
+        size_t start = i + 3, j = lean_doc_close(s, n, i);
+        if (j == n) {
             die("unclosed Lean comment in %s", f->rel);
             return;
         }
@@ -762,15 +745,6 @@ static const TexMathSymbol tex_math_symbols[] = {
     {"ₕ", "_{h}"}, {"ₖ", "_{k}"}, {"ₗ", "_{l}"}, {"ₘ", "_{m}"},
     {"ₙ", "_{n}"}, {"ₚ", "_{p}"}, {"ₛ", "_{s}"}, {"ₜ", "_{t}"}
 };
-
-static int tex_is_escaped(const char *s, size_t i) {
-    size_t slashes = 0;
-    while (i && s[i - 1] == '\\') {
-        slashes++;
-        i--;
-    }
-    return slashes % 2;
-}
 
 static void tex_inline_code(Buf *b, const char *s, size_t n) {
     add(b, "\\texttt{");
@@ -1004,30 +978,13 @@ static void translate_lean(File *f, int isroot) {
             continue;
         }
         Buf *out = appendix_open ? &appendix_tex : &b;
-        int doc =
-            i + 3 <= n && s[i] == '/' && s[i + 1] == '-' && (s[i + 2] == '!' || s[i + 2] == '-');
-        if (!doc) {
-            i++;
+        if (!lean_doc_at(s, n, i)) {
+            i = lean_skip_non_doc(s, n, i);
             continue;
         }
         int kind = s[i + 2];
-        size_t start = i + 3, j = start;
-        int nesting = 1;
-        while (j + 1 < n && nesting) {
-            if (s[j] == '/' && s[j + 1] == '-') {
-                nesting++;
-                j += 2;
-            } else if (s[j] == '-' && s[j + 1] == '/') {
-                nesting--;
-                if (!nesting) {
-                    break;
-                }
-                j += 2;
-            } else {
-                j++;
-            }
-        }
-        if (nesting) {
+        size_t start = i + 3, j = lean_doc_close(s, n, i);
+        if (j == n) {
             break;
         }
         i = j + 2;

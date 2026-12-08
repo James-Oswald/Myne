@@ -17,7 +17,7 @@ else
 MYNE := bin/myne
 endif
 BIN_DIR := bin
-SOURCES := src/myne.c src/state.c src/project.c src/source.c src/dependencies.c \
+SOURCES := src/myne.c src/state.c src/project.c src/document_scan.c src/source.c src/dependencies.c \
            src/html_content.c src/html_output.c src/tex.c src/assets.c src/server.c
 OBJECTS := $(patsubst src/%.c,$(BIN_DIR)/%.o,$(SOURCES))
 
