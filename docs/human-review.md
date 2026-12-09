@@ -1,28 +1,20 @@
 # Human review of Lean declarations
 
-Myne can show the recorded human review status of a theorem's statement and
-proof separately. A reviewer may agree with a statement while asking for a
-proof revision, or review a proof without confirming that the statement says
-what the author intended.
-
-## First release plan
-
-1. **Record** two independent statuses in the attached Lean doc comment:
-   `@statementReview` and `@proofReview`. Each accepts `pending`,
-   `reviewed`, or `changes-requested`. Reject invalid values, duplicates,
-   and use on non-theorem blocks. Existing untagged declarations stay the same.
-2. **Display** explicit text labels in tagged HTML headers. An omitted status
-   reads “Not recorded” when the other is present. Allow hiding the badges in
-   published HTML without removing working annotations. Do not emit tags or
-   badges in TeX or PDF.
-3. **Verify** the real CLI against independent statuses, documented theorem
-   variants, malformed tags, ordinary builds, and TeX output.
-
-A later release can tie reviews to separately computed statement/proof
-fingerprints and show review queues. That needs a reliable source boundary
-for each component; this release deliberately does not guess it.
+Use `@statementReview` on a definition, lemma, theorem, or corollary to record
+whether a human has checked its statement. Definitions include Lean `def`,
+`abbrev`, `opaque`, `structure`, `class`, and `inductive` declarations. A
+definition has one review badge. Lemmas, theorems, and corollaries also accept
+`@proofReview` so their statements and proofs can be reviewed independently.
+When only one of those two statuses is set, the other reads “Not recorded.”
 
 ## Author and reviewer workflow
+
+```lean
+/--
+@statementReview pending
+-/
+def double (n : Nat) : Nat := n + n
+```
 
 ```lean
 /--
@@ -34,12 +26,12 @@ for each component; this release deliberately does not guess it.
 theorem addZeroExample (n : Nat) : n + 0 = n := Nat.add_zero n
 ```
 
-Use either tag, or both, at most once, on its own line. A human reviewer marks a
+Put each applicable tag on its own line, at most once. A human reviewer marks a
 component `reviewed` after checking it or `changes-requested` if revisions are
 needed. Authors and AI tools should set any component they edit back to
 `pending`, and should not change it to `reviewed` on a human's behalf. The tags
-apply to the declaration that starts a Myne theorem, lemma, or corollary block,
-not to other declarations collected in an `@capture block`.
+apply to the first declaration in an `@capture block`. Give declarations
+separate doc comments outside the capture to review each independently.
 
 Review status is a source annotation, **not** authenticated approval, a record
 of who made an edit, or evidence that Lean accepted the proof. Myne does not

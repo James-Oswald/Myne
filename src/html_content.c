@@ -1450,14 +1450,14 @@ static void human_review_badge(Buf *b, int statement, HumanReviewStatus status) 
     add(b, "</span>");
 }
 
-static void human_review_html(Buf *b, const Segment *segment) {
+static void human_review_html(Buf *b, const Segment *segment, int is_def) {
     if (!web_show_human_review || !(segment->statement_review || segment->proof_review)) return;
     add(b, "<span class=human-review>");
     if (segment->capture) {
         add(b, "<span class=human-review-scope>Review applies to the first declaration only.</span>");
     }
     human_review_badge(b, 1, segment->statement_review);
-    human_review_badge(b, 0, segment->proof_review);
+    if (!is_def) human_review_badge(b, 0, segment->proof_review);
     add(b, "</span>");
 }
 
@@ -1538,7 +1538,7 @@ int render_html_document(void) {
                 escape_latex_refs(&pages[current].body, title, 1);
             }
             free(number.s);
-            human_review_html(&pages[current].body, &segs[i]);
+            human_review_html(&pages[current].body, &segs[i], is_def);
             add(&pages[current].body, "</header><div class=\"lean-doc\">");
         } else if (segs[i].kind == SEG_CODE) {
             add(&pages[current].body, "</div>");

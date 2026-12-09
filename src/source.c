@@ -284,8 +284,11 @@ static int lean_doc_kind(const LeanDoc *doc, const char *code, size_t n) {
 }
 
 static void lean_doc_validate_review(const LeanDoc *doc, int kind, const char *rel) {
-    if ((doc->statement_review || doc->proof_review) && kind < LEAN_LEMMA) {
-        die("%s: human review tags require a theorem, lemma, or corollary block", rel);
+    if (doc->statement_review && kind == LEAN_CODE) {
+        die("%s: @statementReview requires a definition, lemma, theorem, or corollary block", rel);
+    }
+    if (doc->proof_review && kind < LEAN_LEMMA) {
+        die("%s: @proofReview requires a lemma, theorem, or corollary block", rel);
     }
 }
 
