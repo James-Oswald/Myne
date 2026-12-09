@@ -1,22 +1,19 @@
 #include "myne_internal.h"
 
-unsigned long long fingerprint_dir(const char *rel, int depth) {
+static unsigned long long fingerprint_tree(const char *dir, int depth) {
     if (depth > 32) {
         return 0;
     }
-    char *dir = join(basedir, rel);
     DIR *d = opendir(dir);
     if (!d) {
-        free(dir);
         return 0;
     }
     unsigned long long h = 1469598103934665603ULL;
     struct dirent *e;
     while ((e = readdir(d))) {
-        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..") && strcmp(e->d_name, ".git") &&
-            strcmp(e->d_name, "vendor")) {
-            char *child = rel[0] ? join(rel, e->d_name) : xstrdup(e->d_name),
-                 *path = join(basedir, child);
+        if (!skip_project_entry(e->d_name)) {
+            const char *child = e->d_name;
+            char *path = join(dir, child);
             struct stat st;
             if (!lstat(path, &st)
 #ifdef _WIN32
@@ -25,27 +22,40 @@ unsigned long long fingerprint_dir(const char *rel, int depth) {
             ) {
                 if (S_ISDIR(st.st_mode)) {
                     if (strcmp(path, output)) {
-                        h ^= fingerprint_dir(child, depth + 1);
+                        h ^= fingerprint_tree(path, depth + 1);
                     }
                 } else if (S_ISREG(st.st_mode) &&
                            (asset(child) || ends(child, ".tex") || ends(child, ".lean") ||
                             ends(child, ".toml") || ends(child, ".css") ||
                             ((lean_hover_enabled || elaborated_dependency_graph) &&
-                             (ends(child, ".olean") || !strcmp(e->d_name, "lean-toolchain") ||
-                              !strcmp(e->d_name, "lake-manifest.json"))))) {
+                             (ends(child, ".olean") || ends(child, ".olean.private") ||
+                              ends(child, ".olean.server") || ends(child, ".ir") || ends(child, ".ir.sig") ||
+                              !strcmp(child, "lean-toolchain") || !strcmp(child, "lake-manifest.json"))))) {
                     unsigned long long x = (unsigned long long)stamp(path);
-                    for (char *p = child; *p; p++) {
+                    for (char *p = path; *p; p++) {
                         x = x * 1099511628211ULL + (unsigned char)*p;
                     }
                     h ^= x;
                 }
             }
-            free(child);
             free(path);
         }
     }
     closedir(d);
-    free(dir);
+    return h;
+}
+
+unsigned long long project_fingerprint(void) {
+    return fingerprint_tree(basedir, 0);
+}
+
+/* Before successful analysis there may be no recorded path for a missing import.
+ * Allow a local Lake build to wake the watcher, without entering packages. */
+unsigned long long local_build_fingerprint(const char *lake) {
+    if (!lake) return 0;
+    char *lib = join(lake, ".lake/build/lib/lean");
+    unsigned long long h = fingerprint_tree(lib, 0);
+    free(lib);
     return h;
 }
 

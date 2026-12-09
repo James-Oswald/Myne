@@ -129,6 +129,12 @@ static int copy_asset_to(const char *path, const char *dest, const char *rel) {
     return result;
 }
 
+/* Document inputs never include the dependency manager's working trees. */
+int skip_project_entry(const char *name) {
+    return !strcmp(name, ".") || !strcmp(name, "..") || !strcmp(name, ".git") ||
+           !strcmp(name, ".lake") || !strcmp(name, "vendor");
+}
+
 void project_assets(const char *rel, const char *html, const char *tex, int depth) {
     if (depth > 32) {
         return;
@@ -141,7 +147,7 @@ void project_assets(const char *rel, const char *html, const char *tex, int dept
     }
     struct dirent *e;
     while ((e = readdir(d))) {
-        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..") && strcmp(e->d_name, ".git")) {
+        if (!skip_project_entry(e->d_name)) {
             char *child = rel[0] ? join(rel, e->d_name) : xstrdup(e->d_name),
                  *path = join(basedir, child);
             struct stat st;
@@ -151,7 +157,7 @@ void project_assets(const char *rel, const char *html, const char *tex, int dept
 #endif
             ) {
                 if (S_ISDIR(st.st_mode)) {
-                    if (strcmp(path, output) && strcmp(e->d_name, "vendor")) {
+                    if (strcmp(path, output)) {
                         project_assets(child, html, tex, depth + 1);
                     }
                 } else if (S_ISREG(st.st_mode) && asset(child)) {

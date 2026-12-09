@@ -151,7 +151,7 @@ Arguments:
 - `--elaborated-deps`: Build the dependency graph from the constants Lean finds in declaration types and proof terms. This catches references introduced by notation or tactics that the default text search can miss. The graph links declarations shown in the document. If a name is ambiguous or has no match after Lean elaborates the file, Myne warns and uses text matching for edges involving that declaration. It skips text references that could point to multiple documented declarations. Other edges still use Lean’s results.
 - `--lean-analysis`: Enable both features. This is equivalent to passing `--lean-hover --elaborated-deps`. Either spelling elaborates each relevant Lean source file once per Myne build and uses that result for both features.
 - `--no-cache`: Run enabled Lean analysis fresh on every build, including watch and serve rebuilds. Myne neither reads nor writes its analysis cache.
-- `--watch`: Rebuild when project files change.
+- `--watch`: Rebuild when project files change. Asset discovery and the project watcher skip `.lake`, `.git`, and `vendor`. Keep document figures and other publishable assets outside those directories.
 - `--serve`: Watch and serve HTML on localhost, with automatic refresh.
 - `--port <number>`: Set the preferred serve port; defaults to 8000. If it is occupied, Myne selects an available port and prints the actual serving URL.
 
@@ -159,7 +159,9 @@ For example, run `myne -i examples/basic -f html --lean-analysis --serve` to pre
 
 Myne caches each file’s analysis under `<outputDir>/.myne-analysis/`, outside the published HTML and TeX. A new invocation can reuse those results. If all files are cached, Myne starts neither Lake nor Lean. On a miss it starts one Lean worker for the project (`lake env lean` in a Lake workspace). The worker handles the remaining files and stays available across watch and serve rebuilds.
 
-Myne checks the source, analysis options, toolchain and project settings, and the imported module files before reusing a result. A combined analysis can also satisfy a hover-only or dependencies-only request. If a Lean command reads other files or external data, use `--no-cache` to force fresh results for that run. Build imported modules with Lake as usual.
+Myne keys installed Lean libraries to the toolchain and Git dependencies in Lake’s standard build layout to the revisions in `lake-manifest.json`. It checks local imports and path dependencies by their source and compiled files, once per distinct path per build. Watch mode polls these known files directly. A manifest or toolchain change invalidates analysis; an ordinary edit to a chapter leaves unrelated chapters cached. The worker can reuse its last import environment for the same ordered imports and module visibility, while elaborating each file’s commands separately.
+
+A combined analysis can also satisfy a hover-only or dependencies-only request. If you edit a pinned checkout without changing its revision, or a Lean command reads untracked external data, run with `--no-cache` for fresh results. Build imported modules with Lake as usual.
 
 During analysis, Myne reports cache hits and shows a progress bar for files that still need Lean. After the first file finishes, it estimates the time left from the average time per completed file.
 

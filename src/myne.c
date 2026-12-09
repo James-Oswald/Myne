@@ -485,7 +485,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     snprintf(output, sizeof(output), "%s", resolved_output);
-    unsigned long long previous = watch ? fingerprint_dir("", 0) : 0;
+    unsigned long long previous = watch ? project_fingerprint() ^ lean_watch_environment(0) : 0;
     int compile_pdf = pdf || (watch && !strcmp(format, "both"));
     if (build(compile_pdf)) {
         if (!watch) {
@@ -502,17 +502,22 @@ int main(int argc, char **argv) {
     if (!watch) {
         return 0;
     }
+    int fallback = failed || !lean_cache_enabled;
+    unsigned long long local = fallback ? lean_watch_environment(1) : 0;
     struct timespec delay = {0, 500000000};
     for (;;) {
         nanosleep(&delay, NULL);
-        unsigned long long next = fingerprint_dir("", 0);
-        if (next != previous) {
+        unsigned long long next = project_fingerprint() ^ lean_watch_environment(0);
+        unsigned long long next_local = fallback ? lean_watch_environment(1) : 0;
+        if (lean_watch_inputs_changed() || next != previous || next_local != local) {
             previous = next;
             if (build(compile_pdf)) {
                 fprintf(stderr,
                         "myne: rebuild failed; successful output formats were refreshed. Fix the errors above; "
                         "Myne will retry after another project file change.\n");
             }
+            fallback = failed || !lean_cache_enabled;
+            local = fallback ? lean_watch_environment(1) : 0;
         }
     }
 }

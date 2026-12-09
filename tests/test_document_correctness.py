@@ -124,11 +124,16 @@ class DocumentCorrectnessTests(unittest.TestCase):
             assets.mkdir()
             data = b"<svg xmlns='http://www.w3.org/2000/svg'/>"
             (assets / "drawing.svg").write_bytes(data)
+            dependency = base / ".lake/packages/mathlib/figures"
+            dependency.mkdir(parents=True)
+            (dependency / "dependency-only.svg").write_bytes(data)
             for mode, expected in (("both", ("html", "tex")), ("html", ("html",)), ("tex", ("tex",))):
                 result = run("-f", mode, "-o", mode + "-output", cwd=base)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 for fmt in expected:
-                    self.assertEqual((base / (mode + "-output") / fmt / "figures/drawing.svg").read_bytes(), data)
+                    published = base / (mode + "-output") / fmt
+                    self.assertEqual((published / "figures/drawing.svg").read_bytes(), data)
+                    self.assertFalse((published / ".lake").exists())
                 self.assertFalse((base / (mode + "-output") / ".myne-stage").exists())
 
     def test_watch_and_assets_do_not_skip_output_prefix_siblings(self) -> None:

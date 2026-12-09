@@ -1,4 +1,5 @@
 import Lean
+import Lake.Load.Manifest
 
 open Lean Elab
 
@@ -25,7 +26,53 @@ private def writeInfo (out : IO.FS.Handle) (ctx : ContextInfo) (info : Info) : I
     if contents.utf8ByteSize <= 8192 then
       out.putStrLn s!"MYNE_HOVER\t{kind}\t{range.start.byteIdx}\t{range.stop.byteIdx}\t{encode contents}"
 
-private def analyze (dir : System.FilePath) (mode : String) (cacheInputs : Bool) : IO UInt32 := do
+-- The executable and manifest are tracked separately. Only Git checkouts pinned
+-- by Lake are immutable here; path dependencies still contribute actual files.
+private def pinnedRoots (cwd : System.FilePath) : IO (Array String) := do
+  let prefixOf := fun (p : System.FilePath) =>
+    p.normalize.toString ++ System.FilePath.pathSeparator.toString
+  let mut roots := #[prefixOf (← getLibDir (← getBuildDir))]
+  let some manifest ← (Lake.Manifest.load? (cwd / "lake-manifest.json") <|> pure none)
+    | return roots
+  let some packages := manifest.packagesDir? | return roots
+  for entry in manifest.packages do
+    if let .git _ _ _ subDir := entry.src then
+      let checkout := cwd / packages / entry.name.toString (escape := false)
+      let package := subDir.map (checkout / ·) |>.getD checkout
+      roots := roots.push (prefixOf (package / ".lake/build/lib/lean"))
+  return roots
+
+private structure ImportedHeader where
+  imports : Array Import
+  isModule : Bool
+  env : Environment
+
+private def loadHeader (header : HeaderSyntax) (opts : Options) (messages : MessageLog)
+    (inputCtx : Parser.InputContext) (mainModule : Name) (cacheInputs : Bool)
+    (last : IO.Ref (Option ImportedHeader)) : IO (Environment × MessageLog) := do
+  -- Reuse only the environment before any source commands ran. A different
+  -- import order, modifier, or module visibility requires a fresh environment.
+  if cacheInputs then
+    if let some prev ← last.get then
+      if prev.isModule == header.isModule && prev.imports == header.imports then
+        let env := prev.env.setMainModule mainModule
+        -- Older Lean releases don't expose the per-file header checks. Use
+        -- their ordinary frontend rather than dropping a diagnostic on a hit.
+        let checked : IO (Environment × MessageLog) := by
+          first
+          | exact pure (env, checkModuleNamePortability mainModule inputCtx header.startPos
+              (checkDeprecatedImports env header.imports opts inputCtx header.startPos messages
+                (headerStx? := header)))
+          | exact processHeader header opts messages inputCtx (mainModule := mainModule)
+        return ← checked
+  last.set none
+  let (env, msgs) ← processHeader header opts messages inputCtx (mainModule := mainModule)
+  if cacheInputs && !msgs.hasErrors then
+    last.set (some ⟨header.imports, header.isModule, env⟩)
+  return (env, msgs)
+
+private def analyze (dir : System.FilePath) (mode : String) (cacheInputs : Bool)
+    (pinned : Array String) (last : IO.Ref (Option ImportedHeader)) : IO UInt32 := do
   -- Loading imported parser and elaborator extensions requires the ordinary
   -- Lean frontend initializer setup, including when Init is the only import.
   unsafe Lean.enableInitializersExecution
@@ -35,7 +82,7 @@ private def analyze (dir : System.FilePath) (mode : String) (cacheInputs : Bool)
   let opts := Elab.async.set {} false
   let (header, parserState, messages) ← Parser.parseHeader inputCtx
   let mainModule ← moduleNameOfFileName original none
-  let (env, messages) ← processHeader header opts messages inputCtx (mainModule := mainModule)
+  let (env, messages) ← loadHeader header opts messages inputCtx mainModule cacheInputs last
   if messages.hasErrors then
     for message in messages.toList do
       IO.eprint (← message.toString)
@@ -51,14 +98,20 @@ private def analyze (dir : System.FilePath) (mode : String) (cacheInputs : Bool)
     let cwd ← IO.currentDir
     let srcPath ← getSrcSearchPath
     out.putStrLn s!"MYNE_INPUT\t{← IO.appPath}"
+    -- Lean resolves modules with the same root name from the same search path
+    -- entry. Classify each pinned namespace once, even for a large import closure.
+    let mut pinnedNames : NameSet := {}
     for mod in env.header.moduleNames do
+      if pinnedNames.contains mod.getRoot then continue
       let obj := cwd / (← findOLean mod)
+      let path := obj.normalize
+      if pinned.any (fun root => path.toString.startsWith root) && !path.components.contains ".." then
+        pinnedNames := pinnedNames.insert mod.getRoot
+        continue
       out.putStrLn s!"MYNE_IMPORT\t{obj}"
       -- Lake can put a package's source and build tree in different directories.
-      if obj.normalize.toString.startsWith (cwd.normalize.toString ++ System.FilePath.pathSeparator.toString)
-          && !obj.components.contains "packages" then
-        if let some src ← srcPath.findWithExt "lean" mod then
-          out.putStrLn s!"MYNE_INPUT\t{cwd / src}"
+      if let some src ← srcPath.findModuleWithExt "lean" mod then
+        out.putStrLn s!"MYNE_INPUT\t{cwd / src}"
   if mode != "deps" then
     for tree in state.commandState.infoState.trees do
       tree.visitM' (m := IO) (postNode := fun ctx info _ => writeInfo out ctx info)
@@ -72,13 +125,15 @@ private def analyze (dir : System.FilePath) (mode : String) (cacheInputs : Bool)
   out.flush
   return 0
 
--- Each request has its own source, module environment and output file. Only the
--- toolchain process is shared. EOF on the control pipe also handles a lost parent.
+-- Each request has a fresh command state. Keep at most one import environment.
+-- EOF on the control pipe also handles a lost parent.
 def main (args : List String) : IO UInt32 := do
   let [dir] := args | throw (IO.userError "expected worker directory")
   let control ← IO.getStdin
   let reply ← IO.getStdout
   let cwd ← IO.currentDir
+  let pinned ← pinnedRoots cwd
+  let last ← IO.mkRef none
   repeat
     let line ← control.getLine
     if line.isEmpty then break
@@ -87,7 +142,7 @@ def main (args : List String) : IO UInt32 := do
     let rc ← try
       IO.Process.setCurrentDir cwd
       let input := IO.FS.Stream.ofBuffer (← IO.mkRef {})
-      IO.withStdin input <| IO.withStdout (← IO.getStderr) (analyze dir mode (!line.startsWith "no-cache "))
+      IO.withStdin input <| IO.withStdout (← IO.getStderr) (analyze dir mode (!line.startsWith "no-cache ") pinned last)
     catch e =>
       IO.eprintln e
       pure 1

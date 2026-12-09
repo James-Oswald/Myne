@@ -14,7 +14,8 @@ static Hash mix_string(Hash h, const char *s) {
 }
 
 static struct {
-    char *dir;
+    char *dir, *inputs;
+    Hash input_signature;
     FILE *requests, *replies;
     Hash environment;
 #ifdef _WIN32
@@ -38,6 +39,7 @@ static void stop_worker(void) {
     }
 #endif
     if (worker.dir) remove_tree(worker.dir);
+    free(worker.inputs);
     free(worker.dir);
     memset(&worker, 0, sizeof(worker));
 }
@@ -190,9 +192,13 @@ static Hash environment_key(char **lake) {
         const char *names[] = {"lakefile.lean", "lakefile.toml", "lake-manifest.json", "lean-toolchain"};
         for (size_t i = 0; i < sizeof(names)/sizeof(*names); i++) {
             char *p = join(dir, names[i]);
-            long long t = stamp(p);
-            h = mix(h, &t, sizeof(t));
-            if (!*lake && i < 2 && t != -1) *lake = xstrdup(dir);
+            char *contents = read_all(p);
+            h = mix_string(h, contents ? "present" : "missing");
+            if (contents) {
+                h = mix_string(h, contents);
+                if (!*lake && i < 2) *lake = xstrdup(dir);
+                free(contents);
+            }
             free(p);
         }
         char *slash = strrchr(dir, '/');
@@ -203,14 +209,73 @@ static Hash environment_key(char **lake) {
     return mix_string(h, basedir);
 }
 
-static Hash records_signature(char *records) {
+/* Only mutable inputs reach this table. All chapters share one snapshot per
+ * build. Keep it until the next build so watch mode can poll these exact paths. */
+typedef struct InputStamp {
+    struct InputStamp *next;
+    char *path;
+    Hash value;
+} InputStamp;
+static InputStamp *inputs[257];
+
+static Hash input_stamp(const char *path) {
+    size_t bucket = mix_string(HASH_INIT, path) % (sizeof(inputs) / sizeof(*inputs));
+    for (InputStamp *p = inputs[bucket]; p; p = p->next)
+        if (!strcmp(p->path, path)) return p->value;
+    InputStamp *p = xmalloc(sizeof(*p));
+    p->path = xstrdup(path);
+    p->value = mix_stamp(HASH_INIT, path);
+    p->next = inputs[bucket];
+    inputs[bucket] = p;
+    return p->value;
+}
+
+static void clear_stamps(void) {
+    for (size_t i = 0; i < sizeof(inputs) / sizeof(*inputs); i++) {
+        while (inputs[i]) {
+            InputStamp *p = inputs[i];
+            inputs[i] = p->next;
+            free(p->path);
+            free(p);
+        }
+    }
+}
+
+int lean_watch_inputs_changed(void) {
+    int changed = 0;
+    for (size_t i = 0; i < sizeof(inputs) / sizeof(*inputs); i++) {
+        for (InputStamp *p = inputs[i]; p; p = p->next) {
+            Hash now = mix_stamp(HASH_INIT, p->path);
+            if (now != p->value) changed = 1;
+            p->value = now;
+        }
+    }
+    return changed;
+}
+
+Hash lean_watch_environment(int local_build_only) {
+    if (!(lean_hover_enabled || elaborated_dependency_graph)) return 0;
+    char *lake = NULL;
+    Hash h = environment_key(&lake);
+    if (local_build_only) h = local_build_fingerprint(lake);
+    free(lake);
+    return h;
+}
+
+static Hash mix_input(Hash h, const char *path) {
+    Hash stamp_hash = input_stamp(path);
+    return mix(h, &stamp_hash, sizeof(stamp_hash));
+}
+
+static Hash records_signature(char *records, size_t *prefix_len) {
     Hash h = mix_string(HASH_INIT, records);
-    for (char *p = records; !strncmp(p, "MYNE_INPUT\t", 11) || !strncmp(p, "MYNE_IMPORT\t", 12);) {
+    char *p = records;
+    while (!strncmp(p, "MYNE_INPUT\t", 11) || !strncmp(p, "MYNE_IMPORT\t", 12)) {
         int module = !strncmp(p, "MYNE_IMPORT\t", 12);
         char *path = strchr(p, '\t') + 1, *end = strchr(path, '\n');
         if (!end) break;
         *end = 0;
-        h = mix_stamp(h, path);
+        h = mix_input(h, path);
         if (module && ends(path, ".olean")) {
             const char *parts[] = {".olean.private", ".olean.server", ".ir", ".ir.sig"};
             Buf part = {0};
@@ -219,13 +284,14 @@ static Hash records_signature(char *records) {
             for (size_t i = 0; i < sizeof(parts)/sizeof(*parts); i++) {
                 part.n = base;
                 add(&part, parts[i]);
-                h = mix_stamp(h, part.s);
+                h = mix_input(h, part.s);
             }
             free(part.s);
         }
         *end = '\n';
         p = end + 1;
     }
+    if (prefix_len) *prefix_len = (size_t)(p - records);
     return h;
 }
 
@@ -247,9 +313,9 @@ static int restore(const char *path, Hash key, int file, int *imports_changed) {
     Hash previous, signature;
     char *records = strchr(entry, '\n');
     int hit = 0;
-    if (records && sscanf(entry, "MYNE1 %llx %llx", &previous, &signature) == 2) {
+    if (records && sscanf(entry, "MYNE2 %llx %llx", &previous, &signature) == 2) {
         records++;
-        if (records_signature(records) != signature) *imports_changed = 1;
+        if (records_signature(records, NULL) != signature) *imports_changed = 1;
         else if (previous == key) {
             dependency_parse_lean_output(records, file);
             if (lean_hover_enabled) lean_hover_sort(file);
@@ -262,7 +328,14 @@ static int restore(const char *path, Hash key, int file, int *imports_changed) {
 
 static void save_entry(const char *path, Hash key, char *records) {
     char header[80], suffix[48];
-    snprintf(header, sizeof(header), "MYNE1 %016llx %016llx\n", key, records_signature(records));
+    size_t prefix;
+    Hash signature = records_signature(records, &prefix);
+    snprintf(header, sizeof(header), "MYNE2 %016llx %016llx\n", key, signature);
+    /* The worker retains only its last imported environment. Check its inputs
+     * independently of the disk cache, even if that entry is later removed. */
+    free(worker.inputs);
+    worker.inputs = slice(records, prefix);
+    worker.input_signature = records_signature(worker.inputs, NULL);
 #ifdef _WIN32
     snprintf(suffix, sizeof(suffix), ".%lu.tmp", (unsigned long)GetCurrentProcessId());
 #else
@@ -328,6 +401,7 @@ static void analysis_progress(int done, int total, const char *next, double star
 void lean_analyze_files(const int *queue, int total, int with_deps) {
     const char *mode = !lean_hover_enabled ? "deps" : with_deps ? "both" : "hover";
     char *lake = NULL, *dir = join(output, ".myne-analysis");
+    clear_stamps();
     Hash env = environment_key(&lake);
     char *paths[MAX_FILES] = {0};
     int misses[MAX_FILES], count = 0, changed = 0;
@@ -346,7 +420,9 @@ void lean_analyze_files(const int *queue, int total, int with_deps) {
         }
         misses[count++] = file;
     }
-    if (worker.dir && (worker.environment != env || changed)) stop_worker();
+    if (worker.dir && (worker.environment != env || changed ||
+        (worker.inputs && records_signature(worker.inputs, NULL) != worker.input_signature)))
+        stop_worker();
     if (count != total) fprintf(stderr, "myne: reused Lean analysis for %d/%d files\n", total - count, total);
     char *manifest = lake ? join(lake, "lake-manifest.json") : NULL;
     int new_manifest = manifest && !worker.dir && stamp(manifest) == -1;

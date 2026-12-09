@@ -76,6 +76,11 @@ class LeanCacheTests(unittest.TestCase):
                     time.sleep(0.1)
             try:
                 wait_build(1)
+                ignored = self.root / ".lake/packages/unused"
+                ignored.mkdir(parents=True)
+                (ignored / "notes.lean").write_text("-- dependency checkout")
+                time.sleep(1.2)
+                self.assertEqual(log.read_text().count("myne: built "), 1, log.read_text())
                 (self.root / "preview.css").write_text("body {}")
                 wait_build(2)
                 self.assertEqual(len(self.passes()), 2)
@@ -105,3 +110,72 @@ class LeanCacheTests(unittest.TestCase):
         self.assertIn("reused Lean analysis for 1/2 files", self.analysis())
         self.assertEqual([name for name, _ in self.passes()], ["A", "B", "A"])
         self.assertIn('data-lean-type="Bool"', (self.root / "out/html/index.html").read_text())
+
+    @unittest.skipUnless(shutil.which("git"), "Git is required for a pinned Lake dependency")
+    def test_git_package_uses_lock_revision(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            upstream = Path(tmp)
+            def cmd(*args, cwd=self.root):
+                p = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+                self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+                return p.stdout.strip()
+            cmd("git", "init", "-q", cwd=upstream)
+            (upstream / "lakefile.toml").write_text('name = "Locked"\n[[lean_lib]]\nname = "Locked"\n')
+            branch = cmd("git", "symbolic-ref", "--short", "HEAD", cwd=upstream)
+            (self.root / "lakefile.toml").write_text(
+                f'name = "Fixture"\n[[require]]\nname = "Locked"\ngit = "{upstream.as_uri()}"\nrev = "{branch}"\n')
+            self.source("A", imports="import Locked\n", value="lockedValue")
+            for value in ("1", "true"):
+                (upstream / "Locked.lean").write_text(f"def lockedValue := {value}\n")
+                cmd("git", "add", ".", cwd=upstream)
+                cmd("git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", "fixture", cwd=upstream)
+                cmd("lake", "update")
+                cmd("lake", "build", "Locked")
+                self.analysis()
+                page = (self.root / "out/html/index.html").read_text()
+                expected = "Nat" if value == "1" else "Bool"
+                self.assertIn(f'data-lean-type="{expected}"', page)
+                obj = next((self.root / ".lake/packages/Locked").rglob("Locked.olean"))
+                obj.touch()
+                self.assertIn("reused Lean analysis for 2/2 files", self.analysis())
+
+            self.assertEqual([name for name, _ in self.passes()], ["A", "B", "A", "B"])
+
+    def test_chapters_with_matching_headers_have_separate_declarations(self):
+        for name, value in (("A", "1"), ("B", "true")):
+            (self.root / f"{name}.lean").write_text(f"/-- Documented value. -/\ndef sharedName := {value}\n")
+        self.analysis()
+        page = (self.root / "out/html/index.html").read_text()
+        self.assertIn('data-lean-type="Nat"', page)
+        self.assertIn('data-lean-type="Bool"', page)
+
+    def test_watch_reloads_compiled_local_import_without_a_source_edit(self):
+        self.source("B", imports="import Shared\n", value="sharedValue")
+        def compile_shared(value):
+            (self.root / "Shared.lean").write_text(f"def sharedValue := {value}\n")
+            result = subprocess.run(["lake", "build", "Shared"], cwd=self.root, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        compile_shared("true")
+        obj = next((self.root / ".lake/build").rglob("Shared.olean"))
+        replacement = obj.read_bytes()
+        compile_shared("1")
+        log = self.root / "watch.log"
+        page = self.root / "out/html/index.html"
+        with log.open("w") as stderr:
+            proc = subprocess.Popen([str(MYNE), "--watch", "--lean-analysis"], cwd=self.root,
+                                    stdout=subprocess.DEVNULL, stderr=stderr)
+            try:
+                def await_page(text):
+                    deadline = time.monotonic() + 30
+                    while not page.exists() or text not in page.read_text():
+                        self.assertIsNone(proc.poll(), log.read_text())
+                        self.assertLess(time.monotonic(), deadline, log.read_text())
+                        time.sleep(0.1)
+                await_page('data-lean-type="Nat"')
+                obj.write_bytes(replacement)
+                await_page('data-lean-type="Bool"')
+                self.assertEqual([name for name, _ in self.passes()], ["A", "B", "B"])
+            finally:
+                proc.terminate()
+                proc.wait(timeout=5)
