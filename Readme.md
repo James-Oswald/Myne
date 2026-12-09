@@ -21,6 +21,8 @@ cd examples/basic
 
 To render and compile all example projects, run `make pdfs` from the repository root. `examples/thesis` keeps the RPI TeX root, class, and command mappings while filling its chapters with excerpts from the separate Thesis repository. `examples/showcase` demonstrates the authoring features together.
 
+When documenting a Lean declaration, see the [Lean tag glossary](#lean-tag-glossary) for the `@` tags Myne recognizes.
+
 Generated pages are under `out/html/`, and compile-ready TeX plus local assets are under `out/tex/`. `-f html`, `-f tex`, or `-f both` selects which directory is generated. `--watch` rebuilds on source and asset changes. `--serve` implies watch mode and serves HTML at `http://127.0.0.1:8000/`, with automatic browser refresh. Serving honors the manifest's format: with `format = "both"`, Myne runs `latexmk` after each build, puts the PDF beside the generated TeX root, and serves it through the PDF link. `latexmk` must be on `PATH`; compilation failures are reported; successful HTML output may still refresh, while the last successful TeX/PDF output is preserved. Use `-f html --serve` for HTML-only previews or `--port N` to choose a preferred port. If the port is occupied, Myne automatically selects an available port and prints the actual URL. Pass `--pdf` to compile the PDF in a one-shot TeX or combined build.
 
 Run `myne [-i root|project-directory] [-f html|tex|both] [-o outputDir] [-s plain|verso|hutter|custom.css] [--config file] [--lean-hover] [--elaborated-deps] [--lean-analysis] [--no-cache] [--pdf] [--watch] [--serve] [--port N]`. The root and custom CSS paths are relative to the manifest directory. `bibliography` accepts a `.bib` path or an array of paths. Web options belong under `[web]`; reference-specific options belong under `[web.references]`. `pageHeading` controls the deepest heading level that starts a web page and defaults to `section`. Web contents lists are enabled by default: the title page links to top-level pages, and section pages link to their immediate child pages. Set `tableOfContents = false` to hide them. LaTeX `\title` and `\author` commands appear on the web title page, followed by an `abstract` environment under an Abstract heading. References use their own top-level web page in multipage documents and remain inline in single-page documents. Publication venues are included by default. Editors are included by default only for entries without authors, where they act as the primary contributors. The contents list appears after the page's other content. The persistent light/dark slider appears at the bottom right by default; set `darkModeToggle = false` under `[web]` to hide it. `commandMap` performs literal replacements for HTML rendering only. Normal builds process Lean source text without invoking the Lean elaborator. For HTML, unsupported LaTeX commands and their braced arguments are omitted.
@@ -263,15 +265,29 @@ If the root file is a latex file, it should contain a document class command wit
 
 ## Annotated Lean declarations
 
-Attached Lean doc comments accept `@name`, `@label`, `@nl`, `@formula`, `@proof`, and `@type` fields. `@name` supplies the declaration title; `@label` supplies a stable reference key; `@nl` supplies its natural-language statement and is the default prose field; `@formula` supplies a display formula; and `@proof` supplies a natural-language proof. The Lean keyword determines the statement type, even when `@proof` is present. For unclassified declarations, `@proof` defaults to theorem. Use `@type def`, `@type theorem`, `@type lemma`, or `@type corollary` on its own line to override the inferred type in HTML and TeX. Fields begin on their own line and continue until the next field. See `examples/annotations/main.lean` for a complete example.
+### Lean tag glossary
 
-For collaborative drafts, use `@statementReview` to record the review status of a definition or theorem statement. Theorems, lemmas, and corollaries also accept `@proofReview` for the proof. See the [human review guide](docs/human-review.md) for values, publishing controls, and how to reset the tags after edits.
+Put each tag at the start of a line in the `/-- ... -/` doc comment immediately before a Lean declaration. Tag names are case-sensitive. The text for `@nl`, `@formula`, and `@proof` can span lines until the next tag or the end of the comment. For every other tag, put the value on the same line as the tag.
+
+| Tag | What it does | Example |
+| --- | --- | --- |
+| `@name` | Sets the title readers see for the declaration. | `@name Addition by zero` |
+| `@label` | Gives the declaration a stable key for references such as `\cref{thm:add-zero}`. | `@label thm:add-zero` |
+| `@nl` | Gives the statement in words. If omitted, Myne uses the comment’s untagged prose. | `@nl Adding zero leaves a natural number unchanged.` |
+| `@formula` | Displays a formula below the statement. Myne adds `$$` delimiters if omitted. | `@formula n + 0 = n` |
+| `@proof` | Adds a proof in words. Myne keeps the inferred declaration kind, or uses theorem if the kind is unknown. | `@proof This follows from the definition of addition.` |
+| `@type` | Overrides the declaration kind in HTML and TeX. Accepts `def`, `lemma`, `theorem`, or `corollary`. | `@type lemma` |
+| `@capture` | With the value `block`, includes all following Lean code through the next standalone `--myne:end` in one HTML code box. The end marker is required and is hidden from readers. | `@capture block` |
+| `@statementReview` | Records human review of a definition, lemma, theorem, or corollary statement. | `@statementReview pending` |
+| `@proofReview` | Records human review of a lemma, theorem, or corollary proof, independently of its statement. | `@proofReview changes-requested` |
+
+Both review tags accept `pending`, `reviewed`, or `changes-requested`. Review badges appear in HTML by default and are omitted from TeX and PDF. See the [human review guide](docs/human-review.md) for the review workflow and publishing options.
+
+See the [annotated declarations example](examples/annotations/main.lean) for a statement, formula, and proof in one comment.
 
 Use `\label{key}` on a numbered heading or inside a declaration, then `\ref{key}` for its number or `\cref{key}` for its type and number in the web view and TeX. Documented Lean declarations can also be referenced by their source names, such as `\ref{TM.Tape.NextInput_wf}`, without `@label`. A captured block accepts the name of any declaration it contains; Myne warns when such a name is referenced because `@label` is more stable for the block. TeX output automatically imports `cleveref` when `\cref` is used.
 
-Add `@capture block` on its own line in a doc comment to include multiple following declarations, including blank lines, in one web code box. End the group with a standalone `--myne:end` line. The marker is excluded from the rendered code. Myne reports an error if the marker is missing. The TeX output still renders the comment once and omits its Lean code. See `examples/showcase/Chapters/Arithmetic.lean` for a complete example. For example:
-Use `--myne:appendix_start NAME` and `--myne:appendix_end` as standalone Lean line comments to move the enclosed material to a named appendix after the main text. In web output, appendices are grouped under an **Appendices** category, with each appendix on its own page beneath it and lettered A, B, and so on; declaration numbering restarts within each appendix. TeX output places `\appendix` in the root document after the main text, then inputs the named appendix sections. Markers must be paired and cannot nest.
-
+For example, this capture shows both declarations in one HTML box despite the blank line. TeX renders the comment once and omits the Lean code.
 
 ```lean
 /--
@@ -286,6 +302,7 @@ theorem double_eq_add (n : Nat) : double n = n + n := by rfl
 --myne:end
 ```
 
+Use `--myne:appendix_start NAME` and `--myne:appendix_end` as standalone Lean line comments to move the enclosed material to a named appendix after the main text. In web output, appendices are grouped under an **Appendices** category, with each appendix on its own page beneath it and lettered A, B, and so on; declaration numbering restarts within each appendix. TeX output places `\appendix` in the root document after the main text, then inputs the named appendix sections. Markers must be paired and cannot nest.
 
 Set `texRoot` to use a separate LaTeX document for TeX and PDF
 output. Myne follows that document's usual `\input` and `\include` commands.
