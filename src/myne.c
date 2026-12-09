@@ -311,10 +311,11 @@ static int build(int compile_pdf) {
 static void usage(void) {
     puts("Usage: myne [-i root|project-dir] [-f html|tex|both] [-o outputDir] [-s style] [--config "
          "file] "
-         "[--lean-hover] [--elaborated-deps] [--lean-analysis] [--no-cache] [--pdf] [--watch] [--serve] [--port N]\n"
+         "[--lean-hover] [--elaborated-deps] [--lean-analysis] [--lean-workers 1|2] [--no-cache] [--pdf] [--watch] [--serve] [--port N]\n"
          "  --lean-hover       Show inferred types and tactic goals in HTML.\n"
          "  --elaborated-deps  Build the HTML dependency graph from Lean's elaborated declarations.\n"
          "  --lean-analysis    Enable both features with one Lean pass per source file.\n"
+         "  --lean-workers N   Use at most 1 or 2 Lean workers (default: 2).\n"
          "  --no-cache         Run Lean analysis without reading or writing its cache.");
 }
 
@@ -391,7 +392,7 @@ int main(int argc, char **argv) {
             continue;
         }
         if ((!strcmp(a, "-i") || !strcmp(a, "-f") || !strcmp(a, "-o") || !strcmp(a, "-s") ||
-             !strcmp(a, "--port")) &&
+             !strcmp(a, "--port") || !strcmp(a, "--lean-workers")) &&
             i + 1 < argc) {
             char *v = argv[++i];
             if (!strcmp(a, "-i")) {
@@ -407,6 +408,12 @@ int main(int argc, char **argv) {
 #endif
             } else if (!strcmp(a, "-s")) {
                 style = v;
+            } else if (!strcmp(a, "--lean-workers")) {
+                if (strcmp(v, "1") && strcmp(v, "2")) {
+                    die("--lean-workers must be 1 or 2");
+                    return 1;
+                }
+                lean_workers = v[0] - '0';
             } else {
                 char *end;
                 errno = 0;

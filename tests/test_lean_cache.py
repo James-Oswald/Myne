@@ -48,11 +48,11 @@ class LeanCacheTests(unittest.TestCase):
         entries = {p: p.stat().st_mtime_ns for p in cache.iterdir()}
         self.assertTrue(entries)
         self.analysis("--no-cache")
-        self.assertEqual([name for name, _ in self.passes()], ["A", "B"] * 3)
+        self.assertCountEqual([name for name, _ in self.passes()], ["A", "B"] * 3)
         self.assertEqual({p: p.stat().st_mtime_ns for p in cache.iterdir()}, entries)
         self.assertIn("reused Lean analysis for 2/2 files", self.analysis())
 
-    def test_watch_reuses_one_worker_and_skips_unchanged_files(self):
+    def test_watch_keeps_primary_worker_and_skips_unchanged_files(self):
         # Count Lake launches independently of the checked-source side effects.
         launches = self.root / "lake.log"
         if os.name != "nt":
@@ -87,15 +87,17 @@ class LeanCacheTests(unittest.TestCase):
                 self.source("B", value="2")
                 wait_build(3)
                 calls = self.passes()
-                self.assertEqual([name for name, _ in calls], ["A", "B", "B"])
-                self.assertEqual(len({pid for _, pid in calls}), 1, calls)
+                initial = dict(calls[:2])
+                self.assertEqual(set(initial), {"A", "B"})
+                self.assertNotEqual(initial["A"], initial["B"])
+                self.assertEqual(calls[2:], [["B", initial["A"]]])
             finally:
                 proc.terminate()
                 proc.wait(timeout=5)
         self.assertIn("reused Lean analysis for 2/2 files", self.analysis())
         self.assertEqual(self.passes(), calls)
         if os.name != "nt":
-            self.assertEqual(launches.read_text().splitlines(), ["run"])
+            self.assertEqual(launches.read_text().splitlines(), ["run", "run"])
 
     def test_import_rebuild_invalidates_only_its_consumer(self):
         self.source("A", imports="import Shared\n", value="sharedValue")
@@ -108,7 +110,8 @@ class LeanCacheTests(unittest.TestCase):
         self.analysis()
         build_shared("true")
         self.assertIn("reused Lean analysis for 1/2 files", self.analysis())
-        self.assertEqual([name for name, _ in self.passes()], ["A", "B", "A"])
+        self.assertCountEqual([name for name, _ in self.passes()[:2]], ["A", "B"])
+        self.assertEqual([name for name, _ in self.passes()[2:]], ["A"])
         self.assertIn('data-lean-type="Bool"', (self.root / "out/html/index.html").read_text())
 
     @unittest.skipUnless(shutil.which("git"), "Git is required for a pinned Lake dependency")
@@ -140,12 +143,12 @@ class LeanCacheTests(unittest.TestCase):
                 obj.touch()
                 self.assertIn("reused Lean analysis for 2/2 files", self.analysis())
 
-            self.assertEqual([name for name, _ in self.passes()], ["A", "B", "A", "B"])
+            self.assertCountEqual([name for name, _ in self.passes()], ["A", "B", "A", "B"])
 
     def test_chapters_with_matching_headers_have_separate_declarations(self):
         for name, value in (("A", "1"), ("B", "true")):
             (self.root / f"{name}.lean").write_text(f"/-- Documented value. -/\ndef sharedName := {value}\n")
-        self.analysis()
+        self.analysis("--lean-workers", "1")
         page = (self.root / "out/html/index.html").read_text()
         self.assertIn('data-lean-type="Nat"', page)
         self.assertIn('data-lean-type="Bool"', page)
@@ -175,7 +178,66 @@ class LeanCacheTests(unittest.TestCase):
                 await_page('data-lean-type="Nat"')
                 obj.write_bytes(replacement)
                 await_page('data-lean-type="Bool"')
-                self.assertEqual([name for name, _ in self.passes()], ["A", "B", "B"])
+                self.assertCountEqual([name for name, _ in self.passes()[:2]], ["A", "B"])
+                self.assertEqual([name for name, _ in self.passes()[2:]], ["B"])
             finally:
                 proc.terminate()
                 proc.wait(timeout=5)
+
+    def test_parallel_workers_overlap_and_match_serial_output(self):
+        names = ["A", "B", "C", "D"]
+        (self.root / "doc.tex").write_text("".join(f"\\input{{{n}.lean}}\n" for n in names))
+        for name in names:
+            self.source(name)
+        # A waits for B only on the parallel run. A serial scheduler cannot
+        # pass this check merely by launching two processes one after another.
+        a = self.root / "A.lean"
+        a.write_text(a.read_text() + """#eval show IO Unit from do
+  if ← System.FilePath.pathExists "parallel" then
+    for _ in [0:300] do
+      if ← System.FilePath.pathExists "B.ready" then return
+      IO.sleep 50
+    throw (IO.userError "B did not run while A was being checked")
+""")
+        b = self.root / "B.lean"
+        b.write_text(b.read_text() + '#eval IO.FS.writeFile "B.ready" "yes"\n')
+        self.analysis("--lean-workers", "1", "--no-cache")
+        serial = self.passes()
+        self.assertEqual([name for name, _ in serial], names)
+        self.assertEqual(len({pid for _, pid in serial}), 1)
+        out = self.root / "out/html"
+        def pages():
+            return {p.name: p.read_bytes() for p in out.glob("*.html")}
+        expected = pages()
+        (self.root / "B.ready").unlink()
+        (self.root / "parallel").touch()
+        self.analysis()
+        parallel = self.passes()[len(names):]
+        self.assertCountEqual([name for name, _ in parallel], names)
+        self.assertEqual(len({pid for _, pid in parallel}), 2)
+        self.assertEqual(pages(), expected)
+        self.assertIn("reused Lean analysis for 4/4 files", self.analysis("--lean-workers", "1"))
+
+    def test_first_lake_manifest_is_shared_by_all_cache_entries(self):
+        self.source("C")
+        (self.root / "doc.tex").write_text("\\input{A.lean}\n\\input{B.lean}\n\\input{C.lean}\n")
+        (self.root / "lake-manifest.json").unlink()
+        self.analysis()
+        self.assertTrue((self.root / "lake-manifest.json").is_file())
+        self.assertEqual(len({pid for _, pid in self.passes()}), 2)
+        self.assertIn("reused Lean analysis for 3/3 files", self.analysis())
+        self.assertEqual(len(self.passes()), 3)
+
+    def test_failed_parallel_file_can_be_retried_alone(self):
+        self.analysis()
+        html = self.root / "out/html/index.html"
+        good = html.read_bytes()
+        self.source("A", value="true")
+        self.source("B", value="doesNotExist")
+        result = run("--lean-analysis", cwd=self.root)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Lean elaboration failed for B.lean", result.stderr)
+        self.assertEqual(html.read_bytes(), good)
+        self.source("B", value="3")
+        self.assertIn("reused Lean analysis for 1/2 files", self.analysis())
+        self.assertIn('data-lean-type="Bool"', html.read_text())

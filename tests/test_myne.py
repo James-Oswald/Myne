@@ -38,7 +38,7 @@ class MyneTests(unittest.TestCase):
             lines = [line for line in result.stderr.splitlines() if "Lean analysis [" in line]
             self.assertEqual(len(lines), 3, result.stderr)
             self.assertIn("0/2 files (0%): A.lean", lines[0])
-            self.assertRegex(lines[1], r"1/2 files \(50%\), ~\d+s left: B\.lean")
+            self.assertRegex(lines[1], r"1/2 files \(50%\), ~\d+s left: [AB]\.lean")
             self.assertIn("2/2 files (100%)", lines[2])
             self.assertNotIn("\x1b", result.stderr)
 

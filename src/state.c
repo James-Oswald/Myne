@@ -12,7 +12,7 @@ LeanDependencyDecl *lean_dependency_decls;
 int nlean_dependency_decls, lean_dependency_cap;
 unsigned char *dependency_edge_cache;
 int dependency_edge_width, elaborated_dependency_graph, lean_hover_enabled;
-int lean_cache_enabled = 1;
+int lean_cache_enabled = 1, lean_workers = 2;
 Bib bibs[MAX_BIB];
 int nbibs, ncites;
 Mapping maps[64];

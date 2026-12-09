@@ -13,7 +13,7 @@ static Hash mix_string(Hash h, const char *s) {
     return mix(h, s, strlen(s) + 1);
 }
 
-static struct {
+typedef struct {
     char *dir, *inputs;
     Hash input_signature;
     FILE *requests, *replies;
@@ -23,29 +23,31 @@ static struct {
 #else
     pid_t pid;
 #endif
-} worker;
+} LeanWorker;
 
-static void stop_worker(void) {
-    if (worker.requests) fclose(worker.requests); /* EOF tells Lean to exit. */
-    if (worker.replies) fclose(worker.replies);
+static LeanWorker primary, extra;
+
+static void stop_worker(LeanWorker *w) {
+    if (w->requests) fclose(w->requests); /* EOF tells Lean to exit. */
+    if (w->replies) fclose(w->replies);
 #ifdef _WIN32
-    if (worker.process) {
-        WaitForSingleObject(worker.process, INFINITE);
-        CloseHandle(worker.process);
+    if (w->process) {
+        WaitForSingleObject(w->process, INFINITE);
+        CloseHandle(w->process);
     }
 #else
-    if (worker.pid > 0) {
-        while (waitpid(worker.pid, NULL, 0) < 0 && errno == EINTR) {}
+    if (w->pid > 0) {
+        while (waitpid(w->pid, NULL, 0) < 0 && errno == EINTR) {}
     }
 #endif
-    if (worker.dir) remove_tree(worker.dir);
-    free(worker.inputs);
-    free(worker.dir);
-    memset(&worker, 0, sizeof(worker));
+    if (w->dir) remove_tree(w->dir);
+    free(w->inputs);
+    free(w->dir);
+    memset(w, 0, sizeof(*w));
 }
 
 /* The helper reserves stdout for acknowledgments; Lean diagnostics go to stderr. */
-static int spawn_worker(const char *lake, const char *helper) {
+static int spawn_worker(LeanWorker *w, const char *lake, const char *helper) {
 #ifdef _WIN32
     SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, TRUE};
     HANDLE in = NULL, send = NULL, receive = NULL, out = NULL;
@@ -60,23 +62,23 @@ static int spawn_worker(const char *lake, const char *helper) {
     startup.hStdInput = in;
     startup.hStdOutput = out;
     startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
-    size_t cap = strlen(helper) + strlen(worker.dir) + 48;
+    size_t cap = strlen(helper) + strlen(w->dir) + 48;
     char *cmd = xmalloc(cap);
-    snprintf(cmd, cap, "%s --run \"%s\" \"%s\"", lake ? "lake env lean" : "lean", helper, worker.dir);
+    snprintf(cmd, cap, "%s --run \"%s\" \"%s\"", lake ? "lake env lean" : "lean", helper, w->dir);
     BOOL created = CreateProcessA(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW,
                                   NULL, lake ? lake : basedir, &startup, &pi);
     free(cmd);
     if (!created) goto finish;
-    worker.process = pi.hProcess;
+    w->process = pi.hProcess;
     CloseHandle(pi.hThread);
-    int w = _open_osfhandle((intptr_t)send, _O_BINARY | _O_WRONLY);
-    if (w < 0) goto finish;
+    int fd = _open_osfhandle((intptr_t)send, _O_BINARY | _O_WRONLY);
+    if (fd < 0) goto finish;
     send = NULL;
-    if (!(worker.requests = _fdopen(w, "wb"))) { _close(w); goto finish; }
+    if (!(w->requests = _fdopen(fd, "wb"))) { _close(fd); goto finish; }
     int r = _open_osfhandle((intptr_t)receive, _O_BINARY | _O_RDONLY);
     if (r < 0) goto finish;
     receive = NULL;
-    if (!(worker.replies = _fdopen(r, "rb"))) { _close(r); goto finish; }
+    if (!(w->replies = _fdopen(r, "rb"))) { _close(r); goto finish; }
     ok = 1;
 finish:
     if (in) CloseHandle(in);
@@ -88,32 +90,37 @@ finish:
     int in[2], out[2];
     if (pipe(in)) return 0;
     if (pipe(out)) { close(in[0]); close(in[1]); return 0; }
-    worker.pid = fork();
-    if (worker.pid == 0) {
+    w->pid = fork();
+    if (w->pid == 0) {
         if (dup2(in[0], STDIN_FILENO) < 0 || dup2(out[1], STDOUT_FILENO) < 0) _exit(127);
         close(in[0]); close(in[1]); close(out[0]); close(out[1]);
         if (chdir(lake ? lake : basedir)) _exit(127);
-        if (lake) execlp("lake", "lake", "env", "lean", "--run", helper, worker.dir, (char *)NULL);
-        else execlp("lean", "lean", "--run", helper, worker.dir, (char *)NULL);
+        if (lake) execlp("lake", "lake", "env", "lean", "--run", helper, w->dir, (char *)NULL);
+        else execlp("lean", "lean", "--run", helper, w->dir, (char *)NULL);
         perror("myne: cannot run Lean or Lake");
         _exit(127);
     }
     close(in[0]); close(out[1]);
-    if (worker.pid < 0) { close(in[1]); close(out[0]); return 0; }
+    if (w->pid < 0) { close(in[1]); close(out[0]); return 0; }
     fcntl(in[1], F_SETFD, FD_CLOEXEC);
     fcntl(out[0], F_SETFD, FD_CLOEXEC);
-    worker.requests = fdopen(in[1], "w");
-    worker.replies = fdopen(out[0], "r");
-    if (!worker.requests) close(in[1]);
-    if (!worker.replies) close(out[0]);
+    w->requests = fdopen(in[1], "w");
+    w->replies = fdopen(out[0], "r");
+    if (!w->requests) close(in[1]);
+    if (!w->replies) close(out[0]);
     signal(SIGPIPE, SIG_IGN);
-    return worker.requests && worker.replies;
+    return w->requests && w->replies;
 #endif
 }
 
-static int start_worker(const char *lake, Hash environment) {
+static void stop_workers(void) {
+    stop_worker(&extra);
+    stop_worker(&primary);
+}
+
+static int start_worker(LeanWorker *w, const char *lake, Hash environment) {
     static int registered;
-    if (!registered) { atexit(stop_worker); registered = 1; }
+    if (!registered) { atexit(stop_workers); registered = 1; }
 #ifdef _WIN32
     char parent[PATH_MAX], dir[PATH_MAX];
     DWORD len = GetTempPathA(sizeof(parent), parent);
@@ -124,26 +131,26 @@ static int start_worker(const char *lake, Hash environment) {
     char dir[] = "/tmp/myne-lean-XXXXXX";
     if (!mkdtemp(dir)) return 0;
 #endif
-    worker.dir = xstrdup(dir);
-    worker.environment = environment;
+    w->dir = xstrdup(dir);
+    w->environment = environment;
     char *helper = join(dir, "analysis.lean");
     int ok = !write_all(helper, lean_hover_source, sizeof(lean_hover_source) - 1) &&
-             spawn_worker(lake, helper);
+             spawn_worker(w, lake, helper);
     free(helper);
-    if (!ok) stop_worker();
+    if (!ok) stop_worker(w);
     return ok;
 }
 
-static char *analyze_one(int file, const char *mode, int cacheable) {
+static char *analyze_one(LeanWorker *w, int file, const char *mode, int cacheable) {
     char *original = join(basedir, files[file].rel);
-    char *path = join(worker.dir, "original"), *snapshot = join(worker.dir, "snapshot");
-    char *records = join(worker.dir, "records"), *result = NULL;
+    char *path = join(w->dir, "original"), *snapshot = join(w->dir, "snapshot");
+    char *records = join(w->dir, "records"), *result = NULL;
     unlink(records);
     if (!write_all(path, original, strlen(original)) &&
         !write_all(snapshot, files[file].data, strlen(files[file].data)) &&
-        fprintf(worker.requests, "%s%s\n", cacheable ? "" : "no-cache ", mode) >= 0 && !fflush(worker.requests)) {
+        fprintf(w->requests, "%s%s\n", cacheable ? "" : "no-cache ", mode) >= 0 && !fflush(w->requests)) {
         char line[256];
-        while (fgets(line, sizeof(line), worker.replies)) {
+        while (fgets(line, sizeof(line), w->replies)) {
             line[strcspn(line, "\r\n")] = 0;
             if (!strcmp(line, "MYNE_ERROR")) break;
             if (!strcmp(line, "MYNE_OK")) { result = read_all(records); break; }
@@ -326,16 +333,16 @@ static int restore(const char *path, Hash key, int file, int *imports_changed) {
     return hit;
 }
 
-static void save_entry(const char *path, Hash key, char *records) {
+static void save_entry(LeanWorker *w, const char *path, Hash key, char *records) {
     char header[80], suffix[48];
     size_t prefix;
     Hash signature = records_signature(records, &prefix);
     snprintf(header, sizeof(header), "MYNE2 %016llx %016llx\n", key, signature);
     /* The worker retains only its last imported environment. Check its inputs
      * independently of the disk cache, even if that entry is later removed. */
-    free(worker.inputs);
-    worker.inputs = slice(records, prefix);
-    worker.input_signature = records_signature(worker.inputs, NULL);
+    free(w->inputs);
+    w->inputs = slice(records, prefix);
+    w->input_signature = records_signature(w->inputs, NULL);
 #ifdef _WIN32
     snprintf(suffix, sizeof(suffix), ".%lu.tmp", (unsigned long)GetCurrentProcessId());
 #else
@@ -398,6 +405,106 @@ static void analysis_progress(int done, int total, const char *next, double star
     fflush(stderr);
 }
 
+/* Each process owns its pipes and scratch directory. Only the Lean request
+ * runs concurrently; cache signatures, rendering records and progress share
+ * the lock. Consume completed records in document order. */
+typedef struct {
+    pthread_mutex_t lock;
+    const int *misses;
+    const char *mode;
+    char **paths;
+    Hash env;
+    int count, next, done, parsed, bad, cacheable, redraw;
+    double start;
+    char *records[MAX_FILES];
+} AnalysisBatch;
+
+typedef struct {
+    AnalysisBatch *batch;
+    LeanWorker *worker;
+    int index;
+} AnalysisLane;
+
+static void accept_records(AnalysisBatch *b, LeanWorker *w, int index, char *records) {
+    int file = b->misses[index];
+    if (b->cacheable)
+        save_entry(w, b->paths[file], source_key(b->env, file, b->mode), records);
+    b->records[index] = records;
+    while (b->parsed < b->count && b->records[b->parsed]) {
+        int i = b->parsed++, f = b->misses[i];
+        dependency_parse_lean_output(b->records[i], f);
+        if (lean_hover_enabled) lean_hover_sort(f);
+        free(b->records[i]);
+        b->records[i] = NULL;
+    }
+    b->done++;
+    if (b->done < b->count && b->bad < 0) {
+        int pending = b->next < b->count ? b->next : b->parsed;
+        analysis_progress(b->done, b->count, files[b->misses[pending]].rel, b->start, b->redraw);
+    }
+}
+
+static void *run_lane(void *arg) {
+    AnalysisLane *lane = arg;
+    AnalysisBatch *b = lane->batch;
+    for (int i = lane->index; i < b->count;) {
+        char *records = analyze_one(lane->worker, b->misses[i], b->mode, b->cacheable);
+        pthread_mutex_lock(&b->lock);
+        if (records) accept_records(b, lane->worker, i, records);
+        else if (b->bad < 0) b->bad = i;
+        i = b->bad < 0 ? b->next++ : b->count;
+        pthread_mutex_unlock(&b->lock);
+    }
+    return NULL;
+}
+
+static void analyze_misses(const int *misses, int count, const char *mode, int cacheable,
+                           char **paths, char *lake, Hash env) {
+    AnalysisBatch batch = {.lock = PTHREAD_MUTEX_INITIALIZER, .misses = misses, .count = count,
+                           .mode = mode, .cacheable = cacheable, .paths = paths, .env = env,
+                           .bad = -1, .redraw = can_redraw_progress(), .start = analysis_time()};
+    analysis_progress(0, count, files[misses[0]].rel, batch.start, batch.redraw);
+    char *manifest = lake ? join(lake, "lake-manifest.json") : NULL;
+    int bootstrap = manifest && !primary.dir && stamp(manifest) == -1;
+    free(manifest);
+    if (!primary.dir && !start_worker(&primary, lake, env)) {
+        die("cannot start Lean analysis worker");
+        goto finish;
+    }
+
+    /* In a new workspace, let the first Lake process create the manifest
+     * before starting a second Lake process or writing any cache keys. */
+    if (bootstrap) {
+        char *records = analyze_one(&primary, misses[0], mode, cacheable);
+        if (!records) { batch.bad = 0; goto finish; }
+        primary.environment = batch.env = environment_key(&lake);
+        batch.next = 1;
+        accept_records(&batch, &primary, 0, records);
+    }
+
+    AnalysisLane first = {&batch, &primary, batch.next++};
+    AnalysisLane second = {&batch, &extra, batch.next};
+    pthread_t thread;
+    int parallel = 0;
+    if (lean_workers == 2 && batch.next < count && start_worker(&extra, lake, batch.env)) {
+        batch.next++;
+        parallel = pthread_create(&thread, NULL, run_lane, &second) == 0;
+        if (!parallel) batch.next--;
+    }
+    run_lane(&first);
+    if (parallel) pthread_join(thread, NULL);
+    stop_worker(&extra); /* Release the extra import environment between watch builds. */
+
+finish:
+    if (batch.bad >= 0) {
+        die("Lean elaboration failed for %s", files[misses[batch.bad]].rel);
+        stop_worker(&primary);
+    }
+    for (int i = batch.parsed; i < count; i++) free(batch.records[i]);
+    if (!failed) analysis_progress(count, count, NULL, batch.start, batch.redraw);
+    pthread_mutex_destroy(&batch.lock);
+}
+
 void lean_analyze_files(const int *queue, int total, int with_deps) {
     const char *mode = !lean_hover_enabled ? "deps" : with_deps ? "both" : "hover";
     char *lake = NULL, *dir = join(output, ".myne-analysis");
@@ -420,37 +527,11 @@ void lean_analyze_files(const int *queue, int total, int with_deps) {
         }
         misses[count++] = file;
     }
-    if (worker.dir && (worker.environment != env || changed ||
-        (worker.inputs && records_signature(worker.inputs, NULL) != worker.input_signature)))
-        stop_worker();
+    if (primary.dir && (primary.environment != env || changed ||
+        (primary.inputs && records_signature(primary.inputs, NULL) != primary.input_signature)))
+        stop_worker(&primary);
     if (count != total) fprintf(stderr, "myne: reused Lean analysis for %d/%d files\n", total - count, total);
-    char *manifest = lake ? join(lake, "lake-manifest.json") : NULL;
-    int new_manifest = manifest && !worker.dir && stamp(manifest) == -1;
-    int redraw = can_redraw_progress();
-    double start = analysis_time();
-    for (int i = 0; i < count; i++) {
-        int file = misses[i];
-        analysis_progress(i, count, files[file].rel, start, redraw);
-        if (!worker.dir && !start_worker(lake, env)) {
-            die("cannot start Lean analysis worker"); break;
-        }
-        char *records = analyze_one(file, mode, cacheable);
-        if (!records) {
-            die("Lean elaboration failed for %s", files[file].rel);
-            stop_worker();
-            break;
-        }
-        /* The first 'lake env' in a new project may create its manifest. */
-        if (i == 0 && new_manifest && stamp(manifest) != -1) {
-            env = environment_key(&lake);
-            worker.environment = env;
-        }
-        if (cacheable) save_entry(paths[file], source_key(env, file, mode), records);
-        dependency_parse_lean_output(records, file);
-        if (lean_hover_enabled) lean_hover_sort(file);
-        free(records);
-    }
-    if (!failed && count) analysis_progress(count, count, NULL, start, redraw);
+    if (count) analyze_misses(misses, count, mode, cacheable, paths, lake, env);
     for (int i = 0; i < total; i++) free(paths[queue[i]]);
-    free(manifest); free(lake); free(dir);
+    free(lake); free(dir);
 }

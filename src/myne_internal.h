@@ -145,7 +145,7 @@ extern LeanDependencyDecl *lean_dependency_decls;
 extern int nlean_dependency_decls, lean_dependency_cap;
 extern unsigned char *dependency_edge_cache;
 extern int dependency_edge_width, elaborated_dependency_graph, lean_hover_enabled;
-extern int lean_cache_enabled;
+extern int lean_cache_enabled, lean_workers;
 extern Bib bibs[MAX_BIB];
 extern int nbibs, ncites;
 extern Mapping maps[64];
