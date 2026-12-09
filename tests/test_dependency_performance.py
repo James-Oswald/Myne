@@ -1,4 +1,5 @@
 """Graph pruning regressions: survivor order, edges, and cycle semantics."""
+import json
 import re
 import shutil
 import tempfile
@@ -12,6 +13,10 @@ def graph(html):
     names = re.findall(r'class=dependency-name x="0" y="-2">([^<]+)</text>', html)
     edges = {(names[int(a)], names[int(b)])
              for a, b in re.findall(r'class=dependency-edge data-from="(\d+)" data-to="(\d+)"', html)}
+    pairs = re.search(r'<script id="dependency-pairs" type="application/json">(.*?)</script>', html)
+    if pairs:
+        ids = json.loads(pairs[1])
+        edges = {(names[a], names[b]) for a, b in zip(ids[::2], ids[1::2])}
     return names, edges
 
 
@@ -47,6 +52,14 @@ theorem tail : True := trivial
         self.assertEqual(names, ["live_leaf", "live_middle", "retain", "cycle_a", "cycle_b", "tail"])
         self.assertEqual(edges, {("live_leaf", "live_middle"), ("live_middle", "retain"),
                                  ("cycle_a", "cycle_b"), ("cycle_b", "cycle_a")})
+
+    def test_dense_graph_preserves_every_directed_edge_and_label(self):
+        names = [f"decl_{i}" for i in range(30)]
+        source = "/-! # Dense graph -/\n/--\n@capture block\n-/\n"
+        for i, name in enumerate(names):
+            source += f"theorem {name} : True := trivial -- " + " ".join(names[:i]) + "\n"
+        self.assertEqual(self.render(source + "--myne:end\n"),
+                         (names, {(a, b) for i, b in enumerate(names) for a in names[:i]}))
 
     def test_all_unused_definitions_disappear(self):
         names, edges = self.render("""/-! # Dependencies -/

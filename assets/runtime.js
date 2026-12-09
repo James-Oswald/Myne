@@ -140,19 +140,46 @@ document.addEventListener('DOMContentLoaded',()=>{
     const nodes=nodeElements.map((element,index)=>({
       element,index,width:Number(element.dataset.width),height:56,rank:0,order:0,x:0,y:0
     }));
+    const labels=nodes.map(node=>node.element.querySelector('.dependency-name'));
+    const lengths=labels.map(label=>label.getComputedTextLength());
     for(const node of nodes){
-      const label=node.element.querySelector('.dependency-name');
-      if(label.getComputedTextLength()>node.width-24){
+      const label=labels[node.index];
+      if(lengths[node.index]>node.width-24){
         label.setAttribute('textLength',node.width-24);
         label.setAttribute('lengthAdjust','spacingAndGlyphs');
       }
     }
-    const edges=edgeElements.map(element=>({
-      element,from:Number(element.dataset.from),to:Number(element.dataset.to)
-    }));
-    const outgoing=Array.from({length:count},()=>[]),incoming=Array.from({length:count},()=>[]);
-    for(const edge of edges){outgoing[edge.from].push(edge.to);incoming[edge.to].push(edge.from);}
     const edgeLayer=dependencyGraph.querySelector('.dependency-edges');
+    const pairs=document.getElementById('dependency-pairs');
+    const edges=edgeElements.map((element,index)=>({
+      element,index,from:Number(element.dataset.from),to:Number(element.dataset.to)
+    }));
+    if(pairs){
+      const ids=JSON.parse(pairs.textContent);
+      for(let i=0;i<ids.length;i+=2)edges.push({index:i/2,from:ids[i],to:ids[i+1]});
+    }
+    const curves=new Float32Array(edges.length*8);
+    const outgoing=nodes.map(()=>[]),incoming=nodes.map(()=>[]),inEdges=nodes.map(()=>[]),incident=nodes.map(()=>[]);
+    for(const edge of edges){
+      outgoing[edge.from].push(edge.to);incoming[edge.to].push(edge.from);inEdges[edge.to].push(edge);
+      incident[edge.from].push(edge);incident[edge.to].push(edge);
+    }
+    function svgCurve(edge) {
+      const k=edge.index*8;
+      return 'M '+curves[k]+' '+curves[k+1]+' C '+curves.subarray(k+2,k+8).join(' ');
+    }
+    function makePath(edge,highlight){
+      const path=document.createElementNS(dependencyGraph.namespaceURI,'path');
+      path.setAttribute('class',highlight?'dependency-edge is-highlighted':'dependency-edge');
+      path.setAttribute('marker-end',highlight?'url(#dep-arrow-highlight)':'url(#dep-arrow)');
+      path.dataset.from=edge.from;path.dataset.to=edge.to;path.setAttribute('d',svgCurve(edge));
+      return path;
+    }
+    let gpu=null;
+    function useSvg(){
+      gpu=null;dependencyGraph.dataset.renderer='svg';
+      for(const edge of edges)if(!edge.element){edge.element=makePath(edge,false);edgeLayer.append(edge.element);}
+    }
     const highlightedEdges=document.createElementNS('http://www.w3.org/2000/svg','g');
     highlightedEdges.setAttribute('class','dependency-highlighted-edges');
     highlightedEdges.setAttribute('pointer-events','none');
@@ -163,27 +190,27 @@ document.addEventListener('DOMContentLoaded',()=>{
     dependencyGraph.querySelector('defs').append(highlightedArrow);
     const tooltip=document.querySelector('.dependency-tooltip');
     let selectedAnchor=null;
+    let activeNode=null;
     const clearHover=()=>{
-      for(const node of nodes)node.element.parentElement.classList.remove('is-active','is-dependency');
-      for(const edge of edges){
-        edge.element.classList.remove('is-highlighted');
-        edge.element.setAttribute('marker-end','url(#dep-arrow)');
-        edgeLayer.append(edge.element);
+      if(activeNode){
+        activeNode.element.parentElement.classList.remove('is-active');
+        for(const edge of inEdges[activeNode.index]){
+          nodes[edge.from].element.parentElement.classList.remove('is-dependency');
+          edge.highlight=null;
+        }
+        highlightedEdges.replaceChildren();activeNode=null;
       }
       if(tooltip){tooltip.hidden=true;tooltip.replaceChildren();}
     };
     const showHover=(anchor,event)=>{
       const active=nodes[Number(anchor.querySelector('.dependency-node')?.dataset.index)];
-      if(!active)return;
-      clearHover();
+      if(!active||active===activeNode)return;
+      clearHover();activeNode=active;
       active.element.parentElement.classList.add('is-active');
-      for(const edge of edges){
-        if(edge.to===active.index){
-          edge.element.classList.add('is-highlighted');
-          edge.element.setAttribute('marker-end','url(#dep-arrow-highlight)');
-          highlightedEdges.append(edge.element);
-          nodes[edge.from]?.element.parentElement.classList.add('is-dependency');
-        }
+      for(const edge of inEdges[active.index]){
+        edge.highlight=makePath(edge,true);
+        highlightedEdges.append(edge.highlight);
+        nodes[edge.from].element.parentElement.classList.add('is-dependency');
       }
       if(!tooltip)return;
       const addField=(label,value,math=false)=>{
@@ -276,6 +303,8 @@ document.addEventListener('DOMContentLoaded',()=>{
     const panelLayer=document.createElementNS(svgNS,'g');
     panelLayer.setAttribute('class','dependency-panel-layer');
     dependencyGraph.insertBefore(panelLayer,dependencyGraph.querySelector('.dependency-edges'));
+    if(pairs && window.myneGraphEdges)gpu=window.myneGraphEdges(dependencyGraph,curves,useSvg);
+    if(!gpu)useSvg();
     const orderNodes=()=>layers.forEach(layer=>layer.forEach((node,index)=>node.order=index));
     orderNodes();
     // Sugiyama-style alternating barycenter sweeps reduce edge crossings.
@@ -285,14 +314,13 @@ document.addEventListener('DOMContentLoaded',()=>{
       for(let r=start;r!==end;r+=step){
         const adjacent=forward?r-1:r+1;
         const neighbors=forward?incoming:outgoing;
-        layers[r].sort((a,b)=>{
-          const bary=node=>{
-            const peers=neighbors[node.index].filter(i=>nodes[i].rank===adjacent);
-            return peers.length?peers.reduce((sum,i)=>sum+nodes[i].order,0)/peers.length:node.order;
-          };
-          return bary(a)-bary(b)||a.index-b.index;
-        });
-        orderNodes();
+        for(const node of layers[r]){
+          let sum=0,n=0;
+          for(const i of neighbors[node.index])if(nodes[i].rank===adjacent){sum+=nodes[i].order;n++;}
+          node.bary=n?sum/n:node.order;
+        }
+        layers[r].sort((a,b)=>a.bary-b.bary||a.index-b.index);
+        layers[r].forEach((node,i)=>{node.order=i;});
       }
     }
     let direction='lr',layoutWidth=0,layoutHeight=0;
@@ -348,10 +376,10 @@ document.addEventListener('DOMContentLoaded',()=>{
       for(const node of nodes)node.element.setAttribute('transform',`translate(${node.x} ${node.y})`);
       updateEdges();
     };
-    const updateEdges=()=>{
-      for(const edge of edges){
+    const updateEdges=(changed)=>{
+      for(const edge of changed||edges){
         const from=nodes[edge.from],to=nodes[edge.to];
-        let x1,y1,x2,y2,d;
+        let x1,y1,x2,y2,ax,ay,bx,by;
         if(layoutMode==='sections'&&from!==to){
           // Panel grids contain edges in every direction; enter the facing node border.
           const dx=to.x-from.x,dy=to.y-from.y;
@@ -360,13 +388,13 @@ document.addEventListener('DOMContentLoaded',()=>{
             x1=from.x+side*from.width/2;y1=from.y;
             x2=to.x-side*to.width/2;y2=to.y;
             const mid=(x1+x2)/2;
-            d=`M ${x1} ${y1} C ${mid} ${y1}, ${mid} ${y2}, ${x2} ${y2}`;
+            ax=mid;ay=y1;bx=mid;by=y2;
           }else{
             const side=dy>=0?1:-1;
             x1=from.x;y1=from.y+side*from.height/2;
             x2=to.x;y2=to.y-side*to.height/2;
             const mid=(y1+y2)/2;
-            d=`M ${x1} ${y1} C ${x1} ${mid}, ${x2} ${mid}, ${x2} ${y2}`;
+            ax=x1;ay=mid;bx=x2;by=mid;
           }
         }else if(from.rank===to.rank){
           const side=from.order<=to.order?1:-1;
@@ -374,27 +402,33 @@ document.addEventListener('DOMContentLoaded',()=>{
             x1=from.x;y1=from.y+side*from.height/2;
             x2=to.x;y2=to.y-side*to.height/2;
             const bend=Math.max(50,Math.abs(y2-y1)*0.6);
-            d=`M ${x1} ${y1} C ${x1-bend} ${y1}, ${x2-bend} ${y2}, ${x2} ${y2}`;
+            ax=x1-bend;ay=y1;bx=x2-bend;by=y2;
           }else{
             x1=from.x+side*from.width/2;y1=from.y;
             x2=to.x-side*to.width/2;y2=to.y;
             const bend=Math.max(50,Math.abs(x2-x1)*0.6);
-            d=`M ${x1} ${y1} C ${x1} ${y1-bend}, ${x2} ${y2-bend}, ${x2} ${y2}`;
+            ax=x1;ay=y1-bend;bx=x2;by=y2-bend;
           }
         }else if(direction==='lr'){
           x1=from.x+from.width/2;y1=from.y;x2=to.x-to.width/2;y2=to.y;
-          const mid=(x1+x2)/2;d=`M ${x1} ${y1} C ${mid} ${y1}, ${mid} ${y2}, ${x2} ${y2}`;
+          const mid=(x1+x2)/2;ax=mid;ay=y1;bx=mid;by=y2;
         }else{
           x1=from.x;y1=from.y+from.height/2;x2=to.x;y2=to.y-to.height/2;
-          const mid=(y1+y2)/2;d=`M ${x1} ${y1} C ${x1} ${mid}, ${x2} ${mid}, ${x2} ${y2}`;
+          const mid=(y1+y2)/2;ax=x1;ay=mid;bx=x2;by=mid;
         }
-        edge.element.setAttribute('d',d);
+        curves.set([x1,y1,ax,ay,bx,by,x2,y2],edge.index*8);
+        if(edge.element||edge.highlight){
+          const path=svgCurve(edge);
+          edge.element?.setAttribute('d',path);edge.highlight?.setAttribute('d',path);
+        }
       }
+      gpu?.upload(changed);
     };
     layout();
     let view={x:0,y:0,width:layoutWidth,height:layoutHeight},viewCustomized=false;
     const setView=()=>{
       dependencyGraph.setAttribute('viewBox',`${view.x} ${view.y} ${view.width} ${view.height}`);
+      gpu?.schedule();
       // Arrowheads use screen pixels, matching the non-scaling edge strokes.
       const matrix=dependencyGraph.getScreenCTM();
       const scale=matrix?Math.hypot(matrix.a,matrix.b):1;
@@ -426,7 +460,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     };
     fitGraph();
     if(window.ResizeObserver){
-      new ResizeObserver(()=>{if(!viewCustomized)fitGraph();}).observe(dependencyGraph);
+      new ResizeObserver(()=>{if(!viewCustomized)fitGraph();else setView();}).observe(dependencyGraph);
     }
     toolbar?.addEventListener('click',event=>{
       const action=event.target.closest('button')?.dataset.graphAction;
@@ -481,7 +515,7 @@ document.addEventListener('DOMContentLoaded',()=>{
         drag.anchor.dataset.dragging='1';
         drag.node.x=drag.nodeX+dx;drag.node.y=drag.nodeY+dy;
         drag.node.element.setAttribute('transform',`translate(${drag.node.x} ${drag.node.y})`);
-        updateEdges();
+        updateEdges(incident[drag.node.index]);
       }else{
         dependencyGraph.dataset.panning='1';
         view.x=drag.viewX-dx;view.y=drag.viewY-dy;setView();

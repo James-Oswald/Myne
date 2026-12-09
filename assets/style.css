@@ -554,3 +554,8 @@ body[data-style=hutter] .lean-code { background: transparent; }
     background: #202832;
     color: #e2eaf4;
 }
+
+/* Section panels, batched curves, and native SVG declaration links share a viewport. */
+.dependency-scroll { position: relative; }
+.dependency-backdrop, .dependency-gpu { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.dependency-graph { position: relative; }

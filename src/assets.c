@@ -175,4 +175,5 @@ void project_assets(const char *rel, const char *html, const char *tex, int dept
 
 
 const char *myne_embedded_style(void) { return myne_style; }
+const char *myne_embedded_graph(void) { return myne_graph; }
 const char *myne_embedded_runtime(void) { return myne_runtime; }

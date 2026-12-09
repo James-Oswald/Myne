@@ -243,6 +243,7 @@ void write_tex(const char *dir);
 void *xmalloc(size_t n);
 char *xstrdup(const char *s);
 const char *myne_embedded_style(void);
+const char *myne_embedded_graph(void);
 const char *myne_embedded_runtime(void);
 
 #endif

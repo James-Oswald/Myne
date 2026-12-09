@@ -160,6 +160,27 @@ static void header_html(Buf *b, int show_code_toggle) {
 }
 
 
+/* Small diagrams keep native SVG paths. A dense graph sends the same edges
+ * as pairs of node indices for the batched renderer (or its SVG fallback). */
+static int dependency_edge_payload(Buf *paths, Buf *pairs) {
+    int count = 0;
+    for (int i = 0; i < ndependency_nodes; i++) {
+        for (int j = 0; j < ndependency_nodes; j++) {
+            if (!dependency_edge(i, j)) continue;
+            char text[128];
+            snprintf(text, sizeof(text), "%s%d,%d", count ? "," : "", j, i);
+            add(pairs, text);
+            if (++count < 256) {
+                snprintf(text, sizeof(text),
+                         "<path class=dependency-edge data-from=\"%d\" data-to=\"%d\" "
+                         "marker-end=\"url(#dep-arrow)\"></path>", j, i);
+                add(paths, text);
+            }
+        }
+    }
+    return count >= 256;
+}
+
 static void dependency_graph_html(const char *dir) {
     if (!ndependency_nodes) return;
     Buf html = {0};
@@ -180,6 +201,15 @@ static void dependency_graph_html(const char *dir) {
                "src=\"runtime.js\"></script>");
     if (ends(style, ".css")) {
         add(&html, "<link rel=\"stylesheet\" href=\"custom.css\">");
+    }
+    Buf paths = {0}, pairs = {0};
+    int batch = dependency_edge_payload(&paths, &pairs);
+    if (batch) {
+        const char *js = myne_embedded_graph();
+        char *asset = join(dir, "graph.js");
+        if (write_all(asset, js, strlen(js))) die("cannot write %s", asset);
+        free(asset);
+        add(&html, "<script defer src=\"graph.js\"></script>");
     }
     add(&html, "</head><body data-graph-page data-style=\"");
     escape(&html, ends(style, ".css") ? "custom" : style);
@@ -226,20 +256,8 @@ static void dependency_graph_html(const char *dir) {
                "refX=\"8\" refY=\"4\" orient=\"auto\"><path "
                "d=\"M0,0 L8,4 L0,8 z\" class=dependency-arrow></path></marker></defs><g "
                "class=\"dependency-edges\">");
-    for (int i = 0; i < ndependency_nodes; i++) {
-        for (int j = 0; j < ndependency_nodes; j++) {
-            if (dependency_edge(i, j)) {
-                add(&html, "<path class=dependency-edge data-from=\"");
-                char index[24];
-                snprintf(index, sizeof(index), "%d", j);
-                add(&html, index);
-                add(&html, "\" data-to=\"");
-                snprintf(index, sizeof(index), "%d", i);
-                add(&html, index);
-                add(&html, "\" marker-end=\"url(#dep-arrow)\"></path>");
-            }
-        }
-    }
+    if (!batch && paths.s) add(&html, paths.s);
+    free(paths.s);
     add(&html, "</g><g class=dependency-nodes>");
     for (int i = 0; i < ndependency_nodes; i++) {
         DependencyNode *node = &dependency_nodes[i];
@@ -282,7 +300,14 @@ static void dependency_graph_html(const char *dir) {
                     : node->kind == LEAN_COROLLARY ? "corollary" : "theorem");
         add(&html, "</text></g></a>");
     }
-    add(&html, "</g></svg></div><div class=dependency-tooltip role=tooltip hidden></div></main></body></html>\n");
+    add(&html, "</g></svg></div><div class=dependency-tooltip role=tooltip hidden></div>");
+    if (batch) {
+        add(&html, "<script id=\"dependency-pairs\" type=\"application/json\">[");
+        add(&html, pairs.s);
+        add(&html, "]</script>");
+    }
+    free(pairs.s);
+    add(&html, "</main></body></html>\n");
     resolve_ref_buffer(&html);
     char *path = join(dir, "dependencies.html");
     if (write_all(path, html.s, html.n)) die("cannot write %s", path);
