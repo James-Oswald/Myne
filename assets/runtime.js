@@ -158,6 +158,10 @@ document.addEventListener('DOMContentLoaded',()=>{
       const ids=JSON.parse(pairs.textContent);
       for(let i=0;i<ids.length;i+=2)edges.push({index:i/2,from:ids[i],to:ids[i+1]});
     }
+    const layoutSelect=toolbar.querySelector('[data-graph-action=layout]');
+    let layoutMode=new URLSearchParams(location.search).get('layout')==='3d'?'3d':'layered';
+    layoutSelect.value=layoutMode;
+    let space=null, orbitFrame=0;
     const curves=new Float32Array(edges.length*8);
     const outgoing=nodes.map(()=>[]),incoming=nodes.map(()=>[]),inEdges=nodes.map(()=>[]),incident=nodes.map(()=>[]);
     for(const edge of edges){
@@ -166,6 +170,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     }
     function svgCurve(edge) {
       const k=edge.index*8;
+      if(layoutMode==='3d'&&space)space.projectEdge(edge,curves,k);
       return 'M '+curves[k]+' '+curves[k+1]+' C '+curves.subarray(k+2,k+8).join(' ');
     }
     function makePath(edge,highlight){
@@ -298,7 +303,6 @@ document.addEventListener('DOMContentLoaded',()=>{
       if(!sections.has(key))sections.set(key,{title:anchor.dataset.section||key,members:[]});
       sections.get(key).members.push(node);
     }
-    let layoutMode='layered';
     const svgNS='http://www.w3.org/2000/svg';
     const panelLayer=document.createElementNS(svgNS,'g');
     panelLayer.setAttribute('class','dependency-panel-layer');
@@ -324,9 +328,60 @@ document.addEventListener('DOMContentLoaded',()=>{
       }
     }
     let direction='lr',layoutWidth=0,layoutHeight=0;
+    const nodeLayer=dependencyGraph.querySelector('.dependency-nodes');
+    function orderLinks(sorted){
+      let next=nodeLayer.firstElementChild;
+      const focus=document.activeElement;
+      for(const node of sorted){
+        const link=node.element.parentElement;
+        if(link===next)next=next.nextElementSibling;
+        else if(nodeLayer.moveBefore)nodeLayer.moveBefore(link,next);
+        else nodeLayer.insertBefore(link,next);
+      }
+      if(focus && nodeLayer.contains(focus) && document.activeElement!==focus)focus.focus({preventScroll:true});
+    }
+    function projectScene(){
+      space.projectNodes();
+      for(const n of nodes)n.element.setAttribute('transform',`translate(${n.x} ${n.y}) scale(${n.spaceScale})`);
+      orderLinks([...nodes].sort((a,b)=>a.spaceScale-b.spaceScale||a.index-b.index));
+      // Dense graphs rotate their resident edge buffer in the vertex shader.
+      // Only highlighted SVG paths (or the full SVG fallback) need CPU projection.
+      const visiblePaths=gpu?(activeNode?inEdges[activeNode.index]:[]):edges;
+      for(const edge of visiblePaths){
+        const path=svgCurve(edge);
+        edge.element?.setAttribute('d',path);edge.highlight?.setAttribute('d',path);
+      }
+    }
+    function orbit(yaw,pitch){
+      space.turn(yaw,pitch);
+      if(orbitFrame)return;
+      orbitFrame=requestAnimationFrame(()=>{
+        orbitFrame=0;
+        const pivot=selectedAnchor && nodes[Number(selectedAnchor.querySelector('.dependency-node').dataset.index)];
+        const x=pivot?.x,y=pivot?.y;
+        projectScene();
+        if(pivot){view.x+=pivot.x-x;view.y+=pivot.y-y;setView();}
+        gpu?.drawNow();
+      });
+    }
     const layout=()=>{
+      cancelAnimationFrame(orbitFrame);orbitFrame=0;
       panelLayer.replaceChildren();
+      const is3d=layoutMode==='3d';
+      toolbar.querySelector('.graph-orbit-controls').hidden=!is3d;
+      toolbar.querySelector('[data-graph-action=direction]').hidden=is3d;
+      if(!is3d && dependencyGraph.dataset.layout==='3d')orderLinks(nodes);
       dependencyGraph.dataset.layout=layoutMode;
+      if(is3d){
+        if(!space){
+          space=myneGraphSpace(nodes,layers,sections,edges);
+          space.chooseAngle(dependencyGraph.clientWidth/Math.max(1,dependencyGraph.clientHeight));
+        }
+        gpu?.setSpace(space);gpu?.style();projectScene();gpu?.schedule();
+        layoutWidth=layoutHeight=2*space.radius;
+        return;
+      }
+      gpu?.setSpace(null);
       const margin=80;
       if(layoutMode==='sections'){
         const panels=[...sections.values()].map(section=>{
@@ -441,10 +496,24 @@ document.addEventListener('DOMContentLoaded',()=>{
     const fitGraph=()=>{
       if(!dependencyGraph.clientWidth||!dependencyGraph.clientHeight)return;
       const padding=60;
-      const left=layoutMode==='sections'?20:Math.min(...nodes.map(node=>node.x-node.width/2))-padding;
-      const right=layoutMode==='sections'?layoutWidth-20:Math.max(...nodes.map(node=>node.x+node.width/2))+padding;
-      const top=layoutMode==='sections'?20:Math.min(...nodes.map(node=>node.y-node.height/2))-padding;
-      const bottom=layoutMode==='sections'?layoutHeight-20:Math.max(...nodes.map(node=>node.y+node.height/2))+padding;
+      let left=20,right=layoutWidth-20,top=20,bottom=layoutHeight-20;
+      if(layoutMode!=='sections'){
+        left=top=Infinity;right=bottom=-Infinity;
+        for(const n of nodes){
+          const k=layoutMode==='3d'?n.spaceScale:1;
+          left=Math.min(left,n.x-n.width*k/2);right=Math.max(right,n.x+n.width*k/2);
+          top=Math.min(top,n.y-n.height*k/2);bottom=Math.max(bottom,n.y+n.height*k/2);
+        }
+        if(layoutMode==='3d'){
+          // A cubic lies inside the bounds of its control polygon.
+          const control=new Float32Array(8);
+          for(const e of edges){space.projectEdge(e,control,0);
+            for(let i=0;i<8;i+=2){left=Math.min(left,control[i]);right=Math.max(right,control[i]);
+              top=Math.min(top,control[i+1]);bottom=Math.max(bottom,control[i+1]);}
+          }
+        }
+        left-=padding;right+=padding;top-=padding;bottom+=padding;
+      }
       const centerX=(left+right)/2,centerY=(top+bottom)/2;
       let width=right-left,height=bottom-top;
       const aspect=dependencyGraph.clientWidth/dependencyGraph.clientHeight;
@@ -467,15 +536,23 @@ document.addEventListener('DOMContentLoaded',()=>{
       if(action==='zoom-in')zoomAt(0.8);
       if(action==='zoom-out')zoomAt(1.25);
       if(action==='fit')fitGraph();
-      if(action==='reset'){layout();fitGraph();}
+      if(action==='reset'){
+        if(layoutMode==='3d')space.chooseAngle(dependencyGraph.clientWidth/Math.max(1,dependencyGraph.clientHeight));
+        layout();fitGraph();
+      }
+      if(layoutMode==='3d'){
+        const step=Math.PI/12;
+        if(action==='left'||action==='right')orbit(space.yaw+(action==='left'?-step:step),space.pitch);
+        if(action==='up'||action==='down')orbit(space.yaw,space.pitch+(action==='up'?-step:step));
+      }
       if(action==='direction'){
         direction=direction==='lr'?'tb':'lr';
         event.target.closest('button').textContent=direction==='lr'?'Top to bottom':'Left to right';
         layout();fitGraph();
       }
     });
-    toolbar?.querySelector('[data-graph-action=layout]')?.addEventListener('change',event=>{
-      layoutMode=event.target.value==='sections'?'sections':'layered';
+    layoutSelect.addEventListener('change',event=>{
+      layoutMode=event.target.value;
       layout();fitGraph();
     });
     dependencyGraph.addEventListener('wheel',event=>{
@@ -491,7 +568,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     let drag=null,suppressPointerClick=false;
     dependencyGraph.addEventListener('dragstart',event=>event.preventDefault());
     dependencyGraph.addEventListener('pointerdown',event=>{
-      if(event.button!==0)return;
+      if(event.button!==0||drag)return;
       const matrix=dependencyGraph.getScreenCTM()?.inverse();
       if(!matrix)return;
       const nodeElement=event.target.closest('.dependency-node');
@@ -499,6 +576,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       drag={pointerId:event.pointerId,node,anchor:nodeElement?.parentElement,
         matrix,start:graphPoint(event.clientX,event.clientY,matrix),
         clientX:event.clientX,clientY:event.clientY,nodeX:node?.x,nodeY:node?.y,
+        orbit:layoutMode==='3d'&&!event.shiftKey,yaw:space?.yaw,pitch:space?.pitch,
         viewX:view.x,viewY:view.y,moved:false};
       suppressPointerClick=false;
       // Capture only once a drag starts, so ordinary clicks retain their link target.
@@ -511,7 +589,9 @@ document.addEventListener('DOMContentLoaded',()=>{
       viewCustomized=true;
       const point=graphPoint(event.clientX,event.clientY,drag.matrix);
       const dx=point.x-drag.start.x,dy=point.y-drag.start.y;
-      if(drag.node){
+      if(drag.orbit){
+        orbit(drag.yaw+(event.clientX-drag.clientX)*.008,drag.pitch+(event.clientY-drag.clientY)*.008);
+      }else if(drag.node&&layoutMode!=='3d'){
         drag.anchor.dataset.dragging='1';
         drag.node.x=drag.nodeX+dx;drag.node.y=drag.nodeY+dy;
         drag.node.element.setAttribute('transform',`translate(${drag.node.x} ${drag.node.y})`);

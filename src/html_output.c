@@ -204,13 +204,11 @@ static void dependency_graph_html(const char *dir) {
     }
     Buf paths = {0}, pairs = {0};
     int batch = dependency_edge_payload(&paths, &pairs);
-    if (batch) {
-        const char *js = myne_embedded_graph();
-        char *asset = join(dir, "graph.js");
-        if (write_all(asset, js, strlen(js))) die("cannot write %s", asset);
-        free(asset);
-        add(&html, "<script defer src=\"graph.js\"></script>");
-    }
+    const char *js = myne_embedded_graph();
+    char *asset = join(dir, "graph.js");
+    if (write_all(asset, js, strlen(js))) die("cannot write %s", asset);
+    free(asset);
+    add(&html, "<script defer src=\"graph.js\"></script>");
     add(&html, "</head><body data-graph-page data-style=\"");
     escape(&html, ends(style, ".css") ? "custom" : style);
     add(&html, "\">");
@@ -237,16 +235,22 @@ static void dependency_graph_html(const char *dir) {
                "they build. Only declarations in this Myne document become nodes. Click once "
                "to select a node and keep its dependencies highlighted. Right-click or press "
                "Escape to clear selection; double-click to open its declaration. Drag nodes or "
-               "the background to rearrange and pan.</p><div "
+               "the background to rearrange and pan in 2D.</p><div "
                "class=dependency-toolbar role=toolbar aria-label=\"Graph controls\"><button "
                "type=button data-graph-action=zoom-out aria-label=\"Zoom out\">−</button><button "
                "type=button data-graph-action=zoom-in aria-label=\"Zoom in\">+</button><button "
                "type=button data-graph-action=fit>Fit graph</button><button type=button "
                "data-graph-action=reset>Reset layout</button><label class=graph-layout-label>Layout "
                "<select data-graph-action=layout aria-label=\"Graph layout\"><option "
-               "value=layered>Layered</option><option value=sections>Section panels</option></select>"
+               "value=layered>Layered</option><option value=sections>Section panels</option><option value=3d>3D orbit</option></select>"
                "</label><button type=button "
-               "data-graph-action=direction>Top to bottom</button><span class=graph-legend>"
+               "data-graph-action=direction>Top to bottom</button>"
+               "<span class=graph-orbit-controls hidden role=group aria-label=\"Orbit camera\">"
+               "<button type=button data-graph-action=left aria-label=\"Orbit left\">←</button>"
+               "<button type=button data-graph-action=right aria-label=\"Orbit right\">→</button>"
+               "<button type=button data-graph-action=up aria-label=\"Orbit up\">↑</button>"
+               "<button type=button data-graph-action=down aria-label=\"Orbit down\">↓</button>"
+               "<span>Drag to orbit · Shift-drag to pan · Scroll to zoom</span></span><span class=graph-legend>"
                "<i class=legend-definition></i> Definitions <i class=legend-lemma></i> Lemmas "
                "<i class=legend-theorem></i> Theorems <i class=legend-corollary></i> "
                "Corollaries</span></div><div "

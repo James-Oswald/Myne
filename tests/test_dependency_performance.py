@@ -2,6 +2,7 @@
 import json
 import re
 import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -29,6 +30,10 @@ class DependencyPruningTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             path = root / "out/html/dependencies.html"
             return graph(path.read_text(encoding="utf-8")) if path.exists() else ([], set())
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is not installed")
+    def test_spatial_projection_keeps_arrows_attached_through_orbit(self):
+        subprocess.run(["node", str(Path(__file__).with_name("graph-space.cjs"))], check=True)
 
     def test_cascading_prune_and_stable_survivor_edges(self):
         source = """/-! # Dependencies -/

@@ -7,12 +7,33 @@ window.myneGraphEdges = function(svg, curves, onLoss) {
   const vert=`#version 300 es
     layout(location=0) in vec4 ab;
     layout(location=1) in vec4 cd;
+    layout(location=2) in vec4 ctrl2;
+    layout(location=3) in vec4 target;
+    uniform vec3 rightAxis, downAxis, nearAxis;
+    uniform float distance3d;
+    uniform int spatial;
     uniform vec2 viewport, origin;
     uniform float scale, widthPx, arrowPx;
     uniform int arrow, segments;
+    vec3 projectPoint(vec3 p){
+      float k=distance3d/(distance3d-dot(p,nearAxis));
+      return vec3(dot(p,rightAxis)*k,dot(p,downAxis)*k,k);
+    }
+    vec2 border(vec3 p,inout vec2 control,float halfWidth){
+      vec2 delta=control-p.xy;
+      float t=p.z/max(max(abs(delta.x)/halfWidth,abs(delta.y)/28.),1e-6);
+      vec2 tip=p.xy+delta*t;
+      if(t>=1.)control=tip+delta;
+      return tip;
+    }
     void main() {
       float t=arrow==1?1.:float(gl_VertexID/2)/float(segments), u=1.-t;
       vec2 a=ab.xy,b=ab.zw,c=cd.xy,d=cd.zw;
+      if(spatial==1){
+        vec3 src=projectPoint(ab.xyz),dst=projectPoint(target.xyz);
+        b=projectPoint(cd.xyz).xy;c=projectPoint(ctrl2.xyz).xy;
+        a=border(src,b,ab.w);d=border(dst,c,target.w);
+      }
       vec2 pos=u*u*u*a+3.*u*u*t*b+3.*u*t*t*c+t*t*t*d;
       vec2 dir=u*u*(b-a)+2.*u*t*(c-b)+t*t*(d-c);
       if(length(dir)<0.00001)dir=d-a;
@@ -39,8 +60,10 @@ window.myneGraphEdges = function(svg, curves, onLoss) {
   if(!gl.getProgramParameter(program,gl.LINK_STATUS)){gl.deleteProgram(program);return null;}
   gl.useProgram(program);
   const uniforms={};
-  for(const key of ['viewport','origin','scale','widthPx','arrowPx','arrow','segments','color'])
+  for(const key of ['viewport','origin','scale','widthPx','arrowPx','arrow','segments','color','spatial','distance3d','rightAxis','downAxis','nearAxis'])
     uniforms[key]=gl.getUniformLocation(program,key);
+  const flat=gl.createVertexArray();
+  gl.bindVertexArray(flat);
   const buffer=gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
   gl.bufferData(gl.ARRAY_BUFFER,curves.byteLength,gl.DYNAMIC_DRAW);
@@ -48,6 +71,21 @@ window.myneGraphEdges = function(svg, curves, onLoss) {
   for(let loc=0;loc<2;loc++){
     gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,4,gl.FLOAT,false,32,loc*16);
     gl.vertexAttribDivisor(loc,1);
+  }
+  let scene=null, spatialArray=null, spatialBuffer=null;
+  function setSpace(next){
+    if(next===scene)return;
+    scene=next;
+    if(spatialArray){gl.deleteVertexArray(spatialArray);gl.deleteBuffer(spatialBuffer);spatialArray=null;}
+    if(!scene)return;
+    spatialArray=gl.createVertexArray();spatialBuffer=gl.createBuffer();
+    gl.bindVertexArray(spatialArray);gl.bindBuffer(gl.ARRAY_BUFFER,spatialBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER,scene.controls,gl.STATIC_DRAW);
+    if(gl.getError()!==gl.NO_ERROR){fallback();return;}
+    for(let loc=0;loc<4;loc++){
+      gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,4,gl.FLOAT,false,64,loc*16);
+      gl.vertexAttribDivisor(loc,1);
+    }
   }
   gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
   canvas.className='dependency-gpu';canvas.setAttribute('aria-hidden','true');
@@ -87,6 +125,15 @@ window.myneGraphEdges = function(svg, curves, onLoss) {
     gl.viewport(0,0,gl.drawingBufferWidth,gl.drawingBufferHeight);
     gl.clear(gl.COLOR_BUFFER_BIT);
     const scale=Math.min(w/v.width,h/v.height);
+    gl.bindVertexArray(scene?spatialArray:flat);
+    gl.uniform1i(uniforms.spatial,scene?1:0);
+    if(scene){
+      const c=scene.camera;
+      gl.uniform3f(uniforms.rightAxis,c[0],c[1],c[2]);
+      gl.uniform3f(uniforms.downAxis,c[3],c[4],c[5]);
+      gl.uniform3f(uniforms.nearAxis,c[6],c[7],c[8]);
+      gl.uniform1f(uniforms.distance3d,scene.distance);
+    }
     gl.uniform2f(uniforms.origin,v.x-(w/scale-v.width)/2,v.y-(h/scale-v.height)/2);
     gl.uniform2f(uniforms.viewport,w,h);gl.uniform1f(uniforms.scale,scale);
     gl.uniform1f(uniforms.widthPx,lineWidth);gl.uniform1f(uniforms.arrowPx,9);
@@ -104,14 +151,18 @@ window.myneGraphEdges = function(svg, curves, onLoss) {
   }
   const theme=new MutationObserver(()=>{style();schedule();});
   theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','class','style']});
-  canvas.addEventListener('webglcontextlost',()=>{
+  function fallback(){
+    if(lost)return;
     lost=true;cancelAnimationFrame(frame);theme.disconnect();
     svg.insertBefore(pane,svg.querySelector('.dependency-edges'));
     canvas.remove();back.remove();probe.remove();onLoss();
-  });
+  }
+  canvas.addEventListener('webglcontextlost',fallback);
   return {
-    schedule,
+    setSpace,style,schedule,
+    drawNow(){cancelAnimationFrame(frame);draw();},
     upload(changed){
+      gl.bindBuffer(gl.ARRAY_BUFFER,buffer);
       if(!changed){gl.bufferSubData(gl.ARRAY_BUFFER,0,curves);style();}
       else for(const edge of changed)gl.bufferSubData(gl.ARRAY_BUFFER,edge.index*32,curves,edge.index*8,8);
       schedule();
