@@ -271,7 +271,7 @@ If the root file is a latex file, it should contain a document class command wit
 
 ### Lean tag glossary
 
-Put each tag at the start of a line in the `/-- ... -/` doc comment immediately before a Lean declaration. Tag names are case-sensitive. The text for `@nl`, `@formula`, and `@proof` can span lines until the next tag or the end of the comment. For every other tag, put the value on the same line as the tag.
+Put each tag at the start of a line in the `/-- ... -/` doc comment immediately before a Lean declaration. Tag names are case-sensitive. The text for `@nl`, `@formula`, and `@proof` can span lines until the next tag or the end of the comment. Put the title on the same line as `@name` or on the next nonblank line. For other tags, put the value on the same line as the tag.
 
 | Tag | What it does | Example |
 | --- | --- | --- |

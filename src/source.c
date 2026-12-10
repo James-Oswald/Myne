@@ -259,7 +259,8 @@ static LeanDoc lean_doc_parse(const char *s, size_t n, const char *rel) {
                     die("duplicate @%.*s annotation", (int)tag_len, tag);
                 }
                 lean_doc_append(field, s + i + value_start, end - i - value_start);
-                field = NULL;
+                /* A bare @name takes the next nonblank line as its title. */
+                if (field != &doc.name || field->n) field = NULL;
             } else {
                 field = tag_len == 2 ? &doc.nl : tag_len == 7 ? &doc.formula : &doc.proof;
                 lean_doc_append(field, s + i + value_start, end - i - value_start);
@@ -269,6 +270,7 @@ static LeanDoc lean_doc_parse(const char *s, size_t n, const char *rel) {
                 field = &doc.plain;
             }
             lean_doc_append(field, s + i, end - i);
+            if (field == &doc.name && field->n) field = NULL;
         }
         i = end < n ? end + 1 : end;
     }

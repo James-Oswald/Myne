@@ -1058,6 +1058,28 @@ assert.deepStrictEqual(mobileHidden(), [false,true,true,true,false]);
             self.assertNotEqual(failed.returncode, 0)
             self.assertIn("cycle", failed.stderr)
 
+    def test_name_on_next_line(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base / "main.lean").write_bytes(
+                b"/-! # Names -/\r\n/--\r\n@name\r\n\r\n  Computable functions  \r\n"
+                b"This is body text.\r\n-/\r\ntheorem computable : True := trivial\r\n\r\n"
+                b"/--\r\n@name\r\n@nl\r\nAn unnamed statement.\r\n-/\r\n"
+                b"theorem unnamed : True := computable\r\n"
+            )
+            result = run("-i", "main.lean", "-f", "both", cwd=base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            html = (base / "out/html/index.html").read_text()
+            tex = (base / "out/tex/main.tex").read_text()
+            graph = (base / "out/html/dependencies.html").read_text()
+            self.assertIn('<span class=statement-title> — Computable functions</span>', html)
+            self.assertEqual(html.count("Computable functions"), 1)
+            self.assertIn("This is body text.", html)
+            self.assertIn(r"\begin{theorem}[Computable functions]", tex)
+            self.assertIn('data-doc-name="Computable functions"', graph)
+            self.assertIn('data-doc-name="unnamed"', graph)
+            self.assertIn("An unnamed statement.", html)
+
     def test_annotated_formula_delimiters_do_not_capture_proof(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
