@@ -65,7 +65,11 @@ a { color: #295c9a; }
 .toc-nav .nav-depth-2 { margin-left: 1.6rem; }
 .toc-nav .nav-depth-3 { margin-left: 2.4rem; }
 .toc-nav .nav-depth-4 { margin-left: 3.2rem; }
-.toc-nav a.active { font-weight: 700; }
+/* Mark the current page without changing text metrics or the space for wrapping. */
+.toc-nav a[aria-current="page"] {
+    box-shadow: -3px 0 currentColor;
+    background-color: color-mix(in srgb, currentColor 9%, transparent);
+}
 .toc-nav .part { margin-top: 1rem; font-weight: 700; }
 .heading-number { font-variant-numeric: tabular-nums; }
 .toc-nav .heading-number { color: #657385; font-weight: 600; }

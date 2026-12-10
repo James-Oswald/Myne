@@ -11,7 +11,9 @@ static void nav_html(Buf *b, int active) {
     if (root_heading == 7) {
         root_heading = page_heading_level;
     }
-    add(b, "<nav class=toc-nav aria-label=\"Table of contents\"><a class=nav-title href=\"index.html\">");
+    add(b, "<nav class=toc-nav aria-label=\"Table of contents\"><a class=nav-title href=\"index.html\"");
+    if (active == 0 && npages > 1) add(b, " aria-current=\"page\"");
+    ch(b, '>');
     escape_latex_refs(b, doc_title ? doc_title : "Myne", 0);
     add(b, "</a>");
     for (int i = 0; i < npages; i++) {
@@ -41,7 +43,9 @@ static void nav_html(Buf *b, int active) {
         }
         add(b, "\" href=\"");
         escape(b, pages[i].slug);
-        add(b, "\">");
+        ch(b, '"');
+        if (i == active) add(b, " aria-current=\"page\"");
+        ch(b, '>');
         if (pages[i].number) {
             add(b, "<span class=heading-number>");
             escape(b, pages[i].number);
