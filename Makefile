@@ -23,7 +23,7 @@ OBJECTS := $(patsubst src/%.c,$(BIN_DIR)/%.o,$(SOURCES))
 
 all: $(MYNE)
 
-src/app_assets.inc: assets/style.css assets/runtime.js assets/graph.js assets/graph-space.js tools/embed_app.py
+src/app_assets.inc: assets/style.css assets/runtime.js assets/graph.js assets/graph-space.js assets/graph-layers.js tools/embed_app.py
 	python3 tools/embed_app.py
 
 src/lean_hover.inc: tools/lean_hover.lean tools/embed_lean_hover.py

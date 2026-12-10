@@ -9,6 +9,7 @@ for name, path in (("myne_style", "assets/style.css"),
                    ("myne_graph", "assets/graph.js")):
     text = (root / path).read_text()
     if name == "myne_graph":
-        text += "\n" + (root / "assets/graph-space.js").read_text()
+        for script in ("graph-layers.js", "graph-space.js"):
+            text += "\n" + (root / "assets" / script).read_text()
     lines.append(f"static const char {name}[] = {json.dumps(text)};")
 (root / "src/app_assets.inc").write_text("\n".join(lines) + "\n")

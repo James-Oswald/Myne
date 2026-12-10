@@ -479,9 +479,9 @@ body[data-style=hutter] .lean-code { background: transparent; }
 }
 
 .dependency-panel-layer { pointer-events: none; }
-.dependency-section-panel > rect { fill: hsl(var(--panel-hue) 65% 94%); stroke: hsl(var(--panel-hue) 48% 55%); stroke-width: 2; }
+.dependency-section-panel > :is(rect, polygon) { fill: hsl(var(--panel-hue) 65% 94%); stroke: hsl(var(--panel-hue) 48% 55%); stroke-width: 2; }
 .dependency-section-title { color: hsl(var(--panel-hue) 45% 28%); font: 700 17px system-ui, sans-serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-:root[data-theme=dark] .dependency-section-panel > rect { fill: hsl(var(--panel-hue) 28% 18%); stroke: hsl(var(--panel-hue) 45% 55%); }
+:root[data-theme=dark] .dependency-section-panel > :is(rect, polygon) { fill: hsl(var(--panel-hue) 28% 18%); stroke: hsl(var(--panel-hue) 45% 55%); }
 :root[data-theme=dark] .dependency-section-title { color: hsl(var(--panel-hue) 65% 82%); }
 
 .dependency-graph[data-layout=sections] .dependency-edge:not(.is-highlighted) { opacity: 0.12; stroke-width: 1; }
@@ -562,3 +562,10 @@ body[data-style=hutter] .lean-code { background: transparent; }
 
 .graph-orbit-controls:not([hidden]) { display: inline-flex; align-items: center; flex-wrap: wrap; gap: .3rem; }
 .graph-orbit-controls span { margin-inline-start: .3rem; font: .85rem system-ui, sans-serif; }
+
+.dependency-section-panel > polygon { fill-opacity: .65; stroke-linejoin: round; }
+
+.layered-section .dependency-section-title { font-size: var(--section-title-size,17px); }
+.dependency-graph:is([data-layout=section-layers],[data-layout=section-layers-3d]) { --cross-fade: .36; }
+.dependency-graph:is([data-layout=section-layers],[data-layout=section-layers-3d]) .dependency-edge:not(.is-highlighted) { stroke-width: 1.3; opacity: .62; }
+.dependency-graph:is([data-layout=section-layers],[data-layout=section-layers-3d]) .dependency-edge.cross-section:not(.is-highlighted) { opacity: calc(.62 * var(--cross-fade)); }

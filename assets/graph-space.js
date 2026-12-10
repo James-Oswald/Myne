@@ -1,6 +1,6 @@
 // World coordinates for the 3D layout. The GPU and SVG fallback use the same
 // camera basis, cubic controls, and intersections with the upright node labels.
-function myneGraphSpace(nodes, layers, sections, edges) {
+function myneGraphSpace(nodes, layers, sections, edges, grouped=null) {
   const xyz = new Float32Array(nodes.length * 3);
   const controls = new Float32Array(edges.length * 16);
   const sectionOf = new Int32Array(nodes.length);
@@ -11,17 +11,29 @@ function myneGraphSpace(nodes, layers, sections, edges) {
   }
   let radius = 200;
   const sectionGap = Math.min(460, 4500 / Math.max(1, group - 1));
-  for (let rank = 0; rank < layers.length; rank++) {
-    const layer = layers[rank];
-    layer.forEach((n, i) => {
-      const x = (rank - (layers.length - 1) / 2) * 345;
-      const y = (i - (layer.length - 1) / 2) * 168;
-      // Stagger successive nodes even in a single-section document.
-      const z = (sectionOf[n.index] - (group - 1) / 2) * sectionGap
-        + (((i + 2 * rank) % 5) - 2) * 105;
-      xyz.set([x, y, z], n.index * 3);
-      radius = Math.max(radius, Math.hypot(x, y, z));
-    });
+  if(grouped){
+    for(const n of nodes){
+      const p=grouped.points[n.index];
+      xyz.set([p.x-grouped.width/2,p.y-grouped.height/2,p.z],3*n.index);
+    }
+    for(const p of grouped.panels){
+      for(const x of [p.x,p.x+p.width])for(const y of [p.y,p.y+p.height]){
+        radius=Math.max(radius,Math.hypot(x-grouped.width/2,y-grouped.height/2,p.z));
+      }
+    }
+  }else{
+    for (let rank = 0; rank < layers.length; rank++) {
+      const layer = layers[rank];
+      layer.forEach((n, i) => {
+        const x = (rank - (layers.length - 1) / 2) * 345;
+        const y = (i - (layer.length - 1) / 2) * 168;
+        // Stagger successive nodes even in a single-section document.
+        const z = (sectionOf[n.index] - (group - 1) / 2) * sectionGap
+          + (((i + 2 * rank) % 5) - 2) * 105;
+        xyz.set([x, y, z], n.index * 3);
+        radius = Math.max(radius, Math.hypot(x, y, z));
+      });
+    }
   }
   const outgoing = nodes.map(() => []), incoming = nodes.map(() => []);
   for (const e of edges) { outgoing[e.from].push(e); incoming[e.to].push(e); }
@@ -59,6 +71,10 @@ function myneGraphSpace(nodes, layers, sections, edges) {
     out[j+2]=scale;
   }
   const points = new Float32Array(12);
+  function projectSectionPoint(x,y,z){
+    project([x-grouped.width/2,y-grouped.height/2,z],0,points,0);
+    return [points[0],points[1],points[2]];
+  }
   function projectNodes() {
     for(const n of nodes) {
       project(xyz,3*n.index,points,0);
@@ -81,6 +97,9 @@ function myneGraphSpace(nodes, layers, sections, edges) {
   // Prefer angles where similarly directed edges do not occupy the same
   // screen space. Sample only for this score; rendering always uses all edges.
   function chooseAngle(aspect) {
+    // Open the section planes nearly face-on so their layers and titles stay
+    // legible. The user can orbit farther to inspect links between planes.
+    if(grouped){turn(.28,-.22);return;}
     let best=Infinity, bestYaw=.55, bestPitch=.35;
     const bins=new Uint16Array(80*80*8);
     for(const y of [.42,-.48,.82,-.88,1.12])for(const p of [.32,-.42,.65]){
@@ -104,6 +123,6 @@ function myneGraphSpace(nodes, layers, sections, edges) {
     }
     turn(bestYaw,bestPitch);
   }
-  return {controls,camera,distance,radius:radius+640,turn,chooseAngle,projectNodes,projectEdge,
+  return {controls,camera,distance,radius:radius+640,turn,chooseAngle,projectNodes,projectEdge,projectSectionPoint,
     get yaw(){return yaw;},get pitch(){return pitch;}};
 }

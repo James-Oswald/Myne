@@ -135,7 +135,6 @@ document.addEventListener('DOMContentLoaded',()=>{
   if(dependencyGraph){
     const nodeElements=[...dependencyGraph.querySelectorAll('.dependency-node')];
     const edgeElements=[...dependencyGraph.querySelectorAll('.dependency-edge')];
-    const count=nodeElements.length;
     const toolbar=document.querySelector('.dependency-toolbar');
     const nodes=nodeElements.map((element,index)=>({
       element,index,width:Number(element.dataset.width),height:56,rank:0,order:0,x:0,y:0
@@ -159,24 +158,27 @@ document.addEventListener('DOMContentLoaded',()=>{
       for(let i=0;i<ids.length;i+=2)edges.push({index:i/2,from:ids[i],to:ids[i+1]});
     }
     const layoutSelect=toolbar.querySelector('[data-graph-action=layout]');
-    let layoutMode=new URLSearchParams(location.search).get('layout')==='3d'?'3d':'layered';
+    const requestedLayout=new URLSearchParams(location.search).get('layout');
+    let layoutMode=Array.from(layoutSelect.options).some(o=>o.value===requestedLayout)?requestedLayout:'layered';
+    const spatial=(mode=layoutMode)=>mode==='3d'||mode==='section-layers-3d';
     layoutSelect.value=layoutMode;
     let space=null, orbitFrame=0;
     const curves=new Float32Array(edges.length*8);
-    const outgoing=nodes.map(()=>[]),incoming=nodes.map(()=>[]),inEdges=nodes.map(()=>[]),incident=nodes.map(()=>[]);
+    const inEdges=nodes.map(()=>[]),incident=nodes.map(()=>[]);
     for(const edge of edges){
-      outgoing[edge.from].push(edge.to);incoming[edge.to].push(edge.from);inEdges[edge.to].push(edge);
+      inEdges[edge.to].push(edge);
       incident[edge.from].push(edge);incident[edge.to].push(edge);
     }
     function svgCurve(edge) {
       const k=edge.index*8;
-      if(layoutMode==='3d'&&space)space.projectEdge(edge,curves,k);
+      if(spatial()&&space)space.projectEdge(edge,curves,k);
       return 'M '+curves[k]+' '+curves[k+1]+' C '+curves.subarray(k+2,k+8).join(' ');
     }
     function makePath(edge,highlight){
       const path=document.createElementNS(dependencyGraph.namespaceURI,'path');
       path.setAttribute('class',highlight?'dependency-edge is-highlighted':'dependency-edge');
       path.setAttribute('marker-end',highlight?'url(#dep-arrow-highlight)':'url(#dep-arrow)');
+      if(edge.cross)path.classList.add('cross-section');
       path.dataset.from=edge.from;path.dataset.to=edge.to;path.setAttribute('d',svgCurve(edge));
       return path;
     }
@@ -261,72 +263,26 @@ document.addEventListener('DOMContentLoaded',()=>{
       clearHover();
     });
 
-    // Tarjan SCCs condense accidental cycles into single DAG layers.
-    let nextIndex=0;
-    const indices=Array(count).fill(-1),low=Array(count).fill(0),stack=[],onStack=Array(count).fill(false),components=[];
-    const visit=v=>{
-      indices[v]=low[v]=nextIndex++;stack.push(v);onStack[v]=true;
-      for(const w of outgoing[v]){
-        if(indices[w]===-1){visit(w);low[v]=Math.min(low[v],low[w]);}
-        else if(onStack[w])low[v]=Math.min(low[v],indices[w]);
-      }
-      if(low[v]===indices[v]){
-        const component=[];let w;
-        do{w=stack.pop();onStack[w]=false;component.push(w);}while(w!==v);
-        components.push(component);
-      }
-    };
-    for(let i=0;i<count;i++)if(indices[i]===-1)visit(i);
-    const componentOf=Array(count);
-    components.forEach((component,id)=>component.forEach(node=>componentOf[node]=id));
-    const dag=components.map(()=>new Set()),degree=components.map(()=>0);
-    for(const edge of edges){
-      const a=componentOf[edge.from],b=componentOf[edge.to];
-      if(a!==b&&!dag[a].has(b)){dag[a].add(b);degree[b]++;}
-    }
-    const queue=[];
-    degree.forEach((n,i)=>{if(!n)queue.push(i);});
-    const rank=Array(components.length).fill(0);
-    for(let q=0;q<queue.length;q++){
-      const c=queue[q];
-      for(const d of dag[c]){rank[d]=Math.max(rank[d],rank[c]+1);if(--degree[d]===0)queue.push(d);}
-    }
-    nodes.forEach(node=>node.rank=rank[componentOf[node.index]]);
-    const layers=[];
-    for(const node of nodes)(layers[node.rank]||(layers[node.rank]=[])).push(node);
-    for(const layer of layers)layer.sort((a,b)=>a.index-b.index);
+    const layers=myneDependencyLayers(nodes,edges);
+    layers.forEach((layer,rank)=>layer.forEach(n=>{n.rank=rank;}));
     // Document pages carry the section titles assigned by the generator.
     const sections=new Map();
     for(const node of nodes){
       const anchor=node.element.parentElement;
       const key=anchor.dataset.sectionId||anchor.getAttribute('href').split('#')[0];
       if(!sections.has(key))sections.set(key,{title:anchor.dataset.section||key,members:[]});
-      sections.get(key).members.push(node);
+      node.section=sections.get(key);node.section.members.push(node);
+    }
+    for(const e of edges){
+      e.cross=nodes[e.from].section!==nodes[e.to].section;
+      if(e.cross)e.element?.classList.add('cross-section');
     }
     const svgNS='http://www.w3.org/2000/svg';
     const panelLayer=document.createElementNS(svgNS,'g');
     panelLayer.setAttribute('class','dependency-panel-layer');
     dependencyGraph.insertBefore(panelLayer,dependencyGraph.querySelector('.dependency-edges'));
-    if(pairs && window.myneGraphEdges)gpu=window.myneGraphEdges(dependencyGraph,curves,useSvg);
+    if(pairs && window.myneGraphEdges)gpu=window.myneGraphEdges(dependencyGraph,curves,useSvg,Uint8Array.from(edges,e=>+e.cross));
     if(!gpu)useSvg();
-    const orderNodes=()=>layers.forEach(layer=>layer.forEach((node,index)=>node.order=index));
-    orderNodes();
-    // Sugiyama-style alternating barycenter sweeps reduce edge crossings.
-    for(let sweep=0;sweep<6;sweep++){
-      const forward=sweep%2===0;
-      const start=forward?1:layers.length-2,end=forward?layers.length:-1,step=forward?1:-1;
-      for(let r=start;r!==end;r+=step){
-        const adjacent=forward?r-1:r+1;
-        const neighbors=forward?incoming:outgoing;
-        for(const node of layers[r]){
-          let sum=0,n=0;
-          for(const i of neighbors[node.index])if(nodes[i].rank===adjacent){sum+=nodes[i].order;n++;}
-          node.bary=n?sum/n:node.order;
-        }
-        layers[r].sort((a,b)=>a.bary-b.bary||a.index-b.index);
-        layers[r].forEach((node,i)=>{node.order=i;});
-      }
-    }
     let direction='lr',layoutWidth=0,layoutHeight=0;
     const nodeLayer=dependencyGraph.querySelector('.dependency-nodes');
     function orderLinks(sorted){
@@ -340,8 +296,34 @@ document.addEventListener('DOMContentLoaded',()=>{
       }
       if(focus && nodeLayer.contains(focus) && document.activeElement!==focus)focus.focus({preventScroll:true});
     }
+    let localLayers,sectionPlan,planDirection,spacePlan;
+    let sectionFrames=[];
+    function makePanel(title,index){
+      const group=document.createElementNS(svgNS,'g');
+      group.setAttribute('class','dependency-section-panel');
+      group.style.setProperty('--panel-hue',String(index*137.508%360));
+      const heading=document.createElementNS(svgNS,'foreignObject');
+      heading.setAttribute('height',40);
+      const label=document.createElement('div');label.className='dependency-section-title';
+      label.textContent=title;heading.append(label);
+      if(window.renderMathInElement)renderMathInElement(label,{delimiters:[{left:'$',right:'$',display:false}],throwOnError:false});
+      const tooltip=document.createElementNS(svgNS,'title');tooltip.textContent=title;
+      group.append(tooltip,heading);panelLayer.append(group);
+      return {group,heading};
+    }
+    function drawSectionFrames(is3d){
+      for(const {p,outline,heading} of sectionFrames){
+        const project=is3d?(x,y)=>space.projectSectionPoint(x,y,p.z):(x,y)=>[x,y,1];
+        outline.setAttribute('points',p.outline.map(([x,y])=>{
+          const [a,b]=project(x,y);return a+','+b;
+        }).join(' '));
+        const [x,y,k]=project(p.x+12,p.y);
+        heading.setAttribute('transform',`translate(${x} ${y}) scale(${k})`);
+      }
+    }
     function projectScene(){
       space.projectNodes();
+      drawSectionFrames(true);
       for(const n of nodes)n.element.setAttribute('transform',`translate(${n.x} ${n.y}) scale(${n.spaceScale})`);
       orderLinks([...nodes].sort((a,b)=>a.spaceScale-b.spaceScale||a.index-b.index));
       // Dense graphs rotate their resident edge buffer in the vertex shader.
@@ -389,15 +371,32 @@ document.addEventListener('DOMContentLoaded',()=>{
     const layout=()=>{
       setAutoRotate(false);
       cancelAnimationFrame(orbitFrame);orbitFrame=0;
-      panelLayer.replaceChildren();
-      const is3d=layoutMode==='3d';
+      panelLayer.replaceChildren();sectionFrames=[];
+      const is3d=spatial();
       toolbar.querySelector('.graph-orbit-controls').hidden=!is3d;
       toolbar.querySelector('[data-graph-action=direction]').hidden=is3d;
-      if(!is3d && dependencyGraph.dataset.layout==='3d')orderLinks(nodes);
+      if(!is3d && spatial(dependencyGraph.dataset.layout))orderLinks(nodes);
       dependencyGraph.dataset.layout=layoutMode;
+      const grouped=layoutMode==='section-layers'||layoutMode==='section-layers-3d';
+      if(grouped){
+        if(!localLayers)localLayers=myneSectionLayers(sections,edges);
+        if(planDirection!==direction){
+          sectionPlan=myneSectionLayout(localLayers,direction,dependencyGraph.clientWidth/Math.max(1,dependencyGraph.clientHeight)||1.6);planDirection=direction;
+        }
+        sectionFrames=sectionPlan.panels.map((p,i)=>{
+          const {group,heading}=makePanel(p.title,i);
+          const outline=document.createElementNS(svgNS,'polygon');
+          group.insertBefore(outline,heading);
+          heading.setAttribute('width',p.width-24);heading.setAttribute('height',80);
+          group.classList.add('layered-section');
+          return {p,outline,heading};
+        });
+      }
       if(is3d){
-        if(!space){
-          space=myneGraphSpace(nodes,layers,sections,edges);
+        const plan=grouped?sectionPlan:null;
+        if(!space||spacePlan!==plan){
+          spacePlan=plan;
+          space=myneGraphSpace(nodes,layers,sections,edges,plan);
           space.chooseAngle(dependencyGraph.clientWidth/Math.max(1,dependencyGraph.clientHeight));
         }
         gpu?.setSpace(space);gpu?.style();projectScene();gpu?.schedule();
@@ -406,7 +405,14 @@ document.addEventListener('DOMContentLoaded',()=>{
       }
       gpu?.setSpace(null);
       const margin=80;
-      if(layoutMode==='sections'){
+      if(grouped){
+        for(const n of nodes){
+          const p=sectionPlan.points[n.index];
+          n.x=p.x;n.y=p.y;n.order=p.order;
+        }
+        layoutWidth=sectionPlan.width;layoutHeight=sectionPlan.height;
+        drawSectionFrames(false);
+      }else if(layoutMode==='sections'){
         const panels=[...sections.values()].map(section=>{
           const members=[...section.members].sort((a,b)=>a.rank-b.rank||a.index-b.index);
           const columns=Math.min(5,Math.max(1,Math.ceil(Math.sqrt(members.length*1.4))));
@@ -418,18 +424,11 @@ document.addEventListener('DOMContentLoaded',()=>{
         let x=margin,y=margin,rowHeight=0;
         panels.forEach((panel,index)=>{
           if(x>margin&&x+panel.width>margin+targetWidth){x=margin;y+=rowHeight+64;rowHeight=0;}
-          const group=document.createElementNS(svgNS,'g');
-          group.setAttribute('class','dependency-section-panel');
-          group.style.setProperty('--panel-hue',String(index*137.508%360));
+          const {group,heading}=makePanel(panel.title,index);
           const rect=document.createElementNS(svgNS,'rect');
           for(const [key,value] of Object.entries({x,y,width:panel.width,height:panel.height,rx:16}))rect.setAttribute(key,value);
-          const heading=document.createElementNS(svgNS,'foreignObject');
-          for(const [key,value] of Object.entries({x:x+24,y:y+12,width:panel.width-48,height:40}))heading.setAttribute(key,value);
-          const label=document.createElement('div');label.className='dependency-section-title';
-          label.textContent=panel.title;heading.append(label);
-          if(window.renderMathInElement)renderMathInElement(label,{delimiters:[{left:'$',right:'$',display:false}],throwOnError:false});
-          const title=document.createElementNS(svgNS,'title');title.textContent=panel.title;
-          group.append(title,rect,heading);panelLayer.append(group);
+          group.insertBefore(rect,heading);
+          for(const [key,value] of Object.entries({x:x+24,y:y+12,width:panel.width-48}))heading.setAttribute(key,value);
           panel.members.forEach((node,i)=>{
             const col=direction==='lr'?i%panel.columns:Math.floor(i/Math.ceil(panel.members.length/panel.columns));
             const row=direction==='lr'?Math.floor(i/panel.columns):i%Math.ceil(panel.members.length/panel.columns);
@@ -458,7 +457,8 @@ document.addEventListener('DOMContentLoaded',()=>{
       for(const edge of changed||edges){
         const from=nodes[edge.from],to=nodes[edge.to];
         let x1,y1,x2,y2,ax,ay,bx,by;
-        if(layoutMode==='sections'&&from!==to){
+        const local=layoutMode==='section-layers'?sectionPlan.points:null;
+        if(layoutMode==='sections'||(local&&local[edge.from].section!==local[edge.to].section)){
           // Panel grids contain edges in every direction; enter the facing node border.
           const dx=to.x-from.x,dy=to.y-from.y;
           if(Math.abs(dx)>Math.abs(dy)*1.3){
@@ -474,7 +474,7 @@ document.addEventListener('DOMContentLoaded',()=>{
             const mid=(y1+y2)/2;
             ax=x1;ay=mid;bx=x2;by=mid;
           }
-        }else if(from.rank===to.rank){
+        }else if(local?local[edge.from].rank===local[edge.to].rank:from.rank===to.rank){
           const side=from.order<=to.order?1:-1;
           if(direction==='lr'){
             x1=from.x;y1=from.y+side*from.height/2;
@@ -510,6 +510,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       // Arrowheads use screen pixels, matching the non-scaling edge strokes.
       const matrix=dependencyGraph.getScreenCTM();
       const scale=matrix?Math.hypot(matrix.a,matrix.b):1;
+      if(sectionFrames.length && scale>0)panelLayer.style.setProperty('--section-title-size',Math.min(60,Math.max(17,13/scale))+'px');
       if(scale>0)for(const [id,pixels] of [['dep-arrow',9],['dep-arrow-highlight',12]]){
         const marker=dependencyGraph.querySelector('#'+id);
         marker.setAttribute('markerWidth',pixels/scale);
@@ -523,11 +524,17 @@ document.addEventListener('DOMContentLoaded',()=>{
       if(layoutMode!=='sections'){
         left=top=Infinity;right=bottom=-Infinity;
         for(const n of nodes){
-          const k=layoutMode==='3d'?n.spaceScale:1;
+          const k=spatial()?n.spaceScale:1;
           left=Math.min(left,n.x-n.width*k/2);right=Math.max(right,n.x+n.width*k/2);
           top=Math.min(top,n.y-n.height*k/2);bottom=Math.max(bottom,n.y+n.height*k/2);
         }
-        if(layoutMode==='3d'){
+        for(const {outline,heading} of sectionFrames){
+          const box=outline.getBBox(),matrix=heading.transform.baseVal.getItem(0).matrix;
+          left=Math.min(left,box.x,matrix.e);top=Math.min(top,box.y,matrix.f);
+          right=Math.max(right,box.x+box.width,matrix.e+matrix.a*heading.width.baseVal.value);
+          bottom=Math.max(bottom,box.y+box.height,matrix.f+matrix.d*heading.height.baseVal.value);
+        }
+        if(spatial()){
           // A cubic lies inside the bounds of its control polygon.
           const control=new Float32Array(8);
           for(const e of edges){space.projectEdge(e,control,0);
@@ -560,10 +567,10 @@ document.addEventListener('DOMContentLoaded',()=>{
       if(action==='zoom-out')zoomAt(1.25);
       if(action==='fit')fitGraph();
       if(action==='reset'){
-        if(layoutMode==='3d')space.chooseAngle(dependencyGraph.clientWidth/Math.max(1,dependencyGraph.clientHeight));
+        if(spatial())space.chooseAngle(dependencyGraph.clientWidth/Math.max(1,dependencyGraph.clientHeight));
         layout();fitGraph();
       }
-      if(layoutMode==='3d'){
+      if(spatial()){
         if(action==='auto-rotate')setAutoRotate(!autoRotate);
         const step=Math.PI/12;
         if(action==='left'||action==='right')orbit(space.yaw+(action==='left'?-step:step),space.pitch);
@@ -600,7 +607,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       drag={pointerId:event.pointerId,node,anchor:nodeElement?.parentElement,
         matrix,start:graphPoint(event.clientX,event.clientY,matrix),
         clientX:event.clientX,clientY:event.clientY,nodeX:node?.x,nodeY:node?.y,
-        orbit:layoutMode==='3d'&&!event.shiftKey,yaw:space?.yaw,pitch:space?.pitch,
+        orbit:spatial()&&!event.shiftKey,yaw:space?.yaw,pitch:space?.pitch,
         viewX:view.x,viewY:view.y,moved:false};
       suppressPointerClick=false;
       // Capture only once a drag starts, so ordinary clicks retain their link target.
@@ -616,7 +623,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       const dx=point.x-drag.start.x,dy=point.y-drag.start.y;
       if(drag.orbit){
         orbit(drag.yaw+(event.clientX-drag.clientX)*.008,drag.pitch+(event.clientY-drag.clientY)*.008);
-      }else if(drag.node&&layoutMode!=='3d'){
+      }else if(drag.node&&!spatial()){
         drag.anchor.dataset.dragging='1';
         drag.node.x=drag.nodeX+dx;drag.node.y=drag.nodeY+dy;
         drag.node.element.setAttribute('transform',`translate(${drag.node.x} ${drag.node.y})`);

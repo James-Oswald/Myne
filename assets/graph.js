@@ -1,6 +1,6 @@
 // Render every cubic and every arrowhead from the same control points as SVG.
 // Control points stay on the GPU across camera moves. Both passes are instanced.
-window.myneGraphEdges = function(svg, curves, onLoss) {
+window.myneGraphEdges = function(svg, curves, onLoss, crossSections) {
   const canvas=document.createElement('canvas');
   const gl=canvas.getContext('webgl2',{alpha:true,antialias:true,depth:false,stencil:false});
   if(!gl)return null;
@@ -9,6 +9,8 @@ window.myneGraphEdges = function(svg, curves, onLoss) {
     layout(location=1) in vec4 cd;
     layout(location=2) in vec4 ctrl2;
     layout(location=3) in vec4 target;
+    layout(location=4) in float crossSection;
+    flat out mediump float externalEdge;
     uniform vec3 rightAxis, downAxis, nearAxis;
     uniform float distance3d;
     uniform int spatial;
@@ -34,6 +36,7 @@ window.myneGraphEdges = function(svg, curves, onLoss) {
         b=projectPoint(cd.xyz).xy;c=projectPoint(ctrl2.xyz).xy;
         a=border(src,b,ab.w);d=border(dst,c,target.w);
       }
+      externalEdge=crossSection;
       vec2 pos=u*u*u*a+3.*u*u*t*b+3.*u*t*t*c+t*t*t*d;
       vec2 dir=u*u*(b-a)+2.*u*t*(c-b)+t*t*(d-c);
       if(length(dir)<0.00001)dir=d-a;
@@ -47,9 +50,11 @@ window.myneGraphEdges = function(svg, curves, onLoss) {
     }`;
   const frag=`#version 300 es
     precision mediump float;
+    flat in mediump float externalEdge;
+    uniform float crossFade;
     uniform vec4 color;
     out vec4 pixel;
-    void main(){pixel=vec4(color.rgb*color.a,color.a);}`;
+    void main(){pixel=vec4(color.rgb*color.a,color.a)*mix(1.,crossFade,externalEdge);}`;
   const program=gl.createProgram();
   for(const [type,source] of [[gl.VERTEX_SHADER,vert],[gl.FRAGMENT_SHADER,frag]]){
     const shader=gl.createShader(type);
@@ -60,7 +65,7 @@ window.myneGraphEdges = function(svg, curves, onLoss) {
   if(!gl.getProgramParameter(program,gl.LINK_STATUS)){gl.deleteProgram(program);return null;}
   gl.useProgram(program);
   const uniforms={};
-  for(const key of ['viewport','origin','scale','widthPx','arrowPx','arrow','segments','color','spatial','distance3d','rightAxis','downAxis','nearAxis'])
+  for(const key of ['viewport','origin','scale','widthPx','arrowPx','arrow','segments','color','crossFade','spatial','distance3d','rightAxis','downAxis','nearAxis'])
     uniforms[key]=gl.getUniformLocation(program,key);
   const flat=gl.createVertexArray();
   gl.bindVertexArray(flat);
@@ -72,6 +77,13 @@ window.myneGraphEdges = function(svg, curves, onLoss) {
     gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,4,gl.FLOAT,false,32,loc*16);
     gl.vertexAttribDivisor(loc,1);
   }
+  const groups=gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER,groups);gl.bufferData(gl.ARRAY_BUFFER,crossSections,gl.STATIC_DRAW);
+  function bindGroups(){
+    gl.bindBuffer(gl.ARRAY_BUFFER,groups);
+    gl.enableVertexAttribArray(4);gl.vertexAttribPointer(4,1,gl.UNSIGNED_BYTE,false,1,0);gl.vertexAttribDivisor(4,1);
+  }
+  bindGroups();
   let scene=null, spatialArray=null, spatialBuffer=null;
   function setSpace(next){
     if(next===scene)return;
@@ -86,6 +98,7 @@ window.myneGraphEdges = function(svg, curves, onLoss) {
       gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,4,gl.FLOAT,false,64,loc*16);
       gl.vertexAttribDivisor(loc,1);
     }
+    bindGroups();
   }
   gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
   canvas.className='dependency-gpu';canvas.setAttribute('aria-hidden','true');
@@ -108,6 +121,7 @@ window.myneGraphEdges = function(svg, curves, onLoss) {
   function style() {
     const line=getComputedStyle(probe);
     lineWidth=parseFloat(line.strokeWidth);
+    gl.uniform1f(uniforms.crossFade,Number(line.getPropertyValue('--cross-fade').trim()||1));
     lineColor=rgba(line.stroke,Number(line.opacity)*Number(line.strokeOpacity));
     // The SVG marker is part of the edge and inherits its overall opacity.
     arrowColor=rgba(getComputedStyle(svg.querySelector('.dependency-arrow')).fill,Number(line.opacity));
