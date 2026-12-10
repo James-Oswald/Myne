@@ -246,6 +246,7 @@ static void dependency_graph_html(const char *dir) {
                "</label><button type=button "
                "data-graph-action=direction>Top to bottom</button>"
                "<span class=graph-orbit-controls hidden role=group aria-label=\"Orbit camera\">"
+               "<button type=button data-graph-action=auto-rotate>Auto-rotate</button>"
                "<button type=button data-graph-action=left aria-label=\"Orbit left\">←</button>"
                "<button type=button data-graph-action=right aria-label=\"Orbit right\">→</button>"
                "<button type=button data-graph-action=up aria-label=\"Orbit up\">↑</button>"

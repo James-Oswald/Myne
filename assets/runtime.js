@@ -352,19 +352,42 @@ document.addEventListener('DOMContentLoaded',()=>{
         edge.element?.setAttribute('d',path);edge.highlight?.setAttribute('d',path);
       }
     }
+    const autoButton=toolbar.querySelector('[data-graph-action=auto-rotate]');
+    let autoRotate=false, lastOrbitTime=0;
+    function drawOrbit(now){
+      orbitFrame=0;
+      if(autoRotate){
+        // One revolution per 30 seconds, independent of display refresh rate.
+        const seconds=Math.min(100,Math.max(0,now-lastOrbitTime))/1000;
+        space.turn(space.yaw+seconds*Math.PI/15,space.pitch);
+        lastOrbitTime=now;
+      }
+      const pivot=selectedAnchor && nodes[Number(selectedAnchor.querySelector('.dependency-node').dataset.index)];
+      const x=pivot?.x,y=pivot?.y;
+      projectScene();
+      if(pivot){view.x+=pivot.x-x;view.y+=pivot.y-y;setView();}
+      gpu?.drawNow();
+      if(autoRotate)orbitFrame=requestAnimationFrame(drawOrbit);
+    }
+    function setAutoRotate(enabled){
+      if(enabled===autoRotate)return;
+      autoRotate=enabled;
+      autoButton.textContent=enabled?'Pause rotation':'Auto-rotate';
+      if(enabled){
+        lastOrbitTime=performance.now();
+        if(!orbitFrame)orbitFrame=requestAnimationFrame(drawOrbit);
+      }else{
+        cancelAnimationFrame(orbitFrame);orbitFrame=0;
+      }
+    }
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)setAutoRotate(false);});
     function orbit(yaw,pitch){
+      setAutoRotate(false);
       space.turn(yaw,pitch);
-      if(orbitFrame)return;
-      orbitFrame=requestAnimationFrame(()=>{
-        orbitFrame=0;
-        const pivot=selectedAnchor && nodes[Number(selectedAnchor.querySelector('.dependency-node').dataset.index)];
-        const x=pivot?.x,y=pivot?.y;
-        projectScene();
-        if(pivot){view.x+=pivot.x-x;view.y+=pivot.y-y;setView();}
-        gpu?.drawNow();
-      });
+      if(!orbitFrame)orbitFrame=requestAnimationFrame(drawOrbit);
     }
     const layout=()=>{
+      setAutoRotate(false);
       cancelAnimationFrame(orbitFrame);orbitFrame=0;
       panelLayer.replaceChildren();
       const is3d=layoutMode==='3d';
@@ -541,6 +564,7 @@ document.addEventListener('DOMContentLoaded',()=>{
         layout();fitGraph();
       }
       if(layoutMode==='3d'){
+        if(action==='auto-rotate')setAutoRotate(!autoRotate);
         const step=Math.PI/12;
         if(action==='left'||action==='right')orbit(space.yaw+(action==='left'?-step:step),space.pitch);
         if(action==='up'||action==='down')orbit(space.yaw,space.pitch+(action==='up'?-step:step));
@@ -585,6 +609,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       if(!drag||event.pointerId!==drag.pointerId)return;
       if(Math.hypot(event.clientX-drag.clientX,event.clientY-drag.clientY)>4)drag.moved=true;
       if(!drag.moved)return;
+      setAutoRotate(false);
       if(!dependencyGraph.hasPointerCapture(event.pointerId))dependencyGraph.setPointerCapture(event.pointerId);
       viewCustomized=true;
       const point=graphPoint(event.clientX,event.clientY,drag.matrix);
