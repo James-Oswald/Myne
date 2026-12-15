@@ -23,7 +23,7 @@ PDF links. Run `make pdfs` to build the example documents locally.
 
 ## Preview the documentation site
 
-Install Node.js 20 or newer. From the repository root, run
+Install Node.js 20 or newer, TeX Live and `latexmk`. From the repository root, run
 
 ```sh
 npm ci --prefix site
@@ -32,8 +32,9 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory out/site
 ```
 
 Open `http://127.0.0.1:8080/`. Run `make site` again after edits.
-The site uses the Markdown files in `docs/` and an HTML build of the
-[showcase](../examples/showcase). To match the published example, install
+The site uses the Markdown files in `docs/` and builds the
+[showcase](../examples/showcase) as HTML and PDF. The homepage and each
+example page link to `out/site/tex/document.pdf`. To match the published example, install
 Lean 4.36.0 and run `make site SHOWCASE_FLAGS=--lean-analysis`. This enables
 proof-state tooltips and dependencies computed by Lean.
 

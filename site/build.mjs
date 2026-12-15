@@ -98,6 +98,8 @@ cpSync('out/showcase/html', out + '/example', {
   // Exclude assets copied from an earlier local build in examples/showcase/out.
   filter: source => source !== 'out/showcase/html/out',
 });
+// Preserve the example's relative PDF links without publishing TeX intermediates.
+cpSync('out/showcase/tex/document.pdf', out + '/tex/document.pdf');
 writePage('index.html', 'Myne — Mathematical documents in Lean 4', read('site/home.html'));
 
 for (const [name, title] of Object.entries(guides)) {
