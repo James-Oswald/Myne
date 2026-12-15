@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "dependencies": {
+    "marked": "17.0.5"
+  }
+}

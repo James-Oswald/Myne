@@ -1,3 +1,10 @@
 .lean-block {
   border-left: 0.25rem solid #305a86;
 }
+
+/* Leave space for the introduction's footnote and citation. */
+@media (min-width: 1101px) {
+  main:not(.dependency-page) {
+    margin-right: 15rem;
+  }
+}

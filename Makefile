@@ -46,7 +46,14 @@ $(BIN_DIR)/%.o: src/%.c src/myne_internal.h | $(BIN_DIR)
 
 $(BIN_DIR)/assets.o: src/app_assets.inc src/katex_assets.inc
 
-pdfs: basic-pdf annotations-pdf thesis-pdf showcase-pdf
+site: $(MYNE)
+	./$(MYNE) -i examples/showcase -f html -o "$(CURDIR)/out/showcase"
+	node site/build.mjs
+
+pdfs: basic-pdf annotations-pdf thesis-pdf showcase-pdf triangle-pdf
+
+triangle-pdf: $(MYNE)
+	./$(MYNE) -i examples/triangle -f both --pdf
 
 basic-pdf: $(MYNE)
 	./$(MYNE) -i examples/basic -f both --pdf
@@ -64,4 +71,4 @@ clean:
 	rm -rf $(BIN_DIR) src/app_assets.inc src/katex_assets.inc src/lean_hover.inc
 	rm -f myne myne.exe src/*.o
 
-.PHONY: all pdfs basic-pdf annotations-pdf thesis-pdf showcase-pdf clean
+.PHONY: all site pdfs basic-pdf annotations-pdf thesis-pdf showcase-pdf triangle-pdf clean
