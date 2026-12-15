@@ -42,8 +42,8 @@ Myne uses `lean` for standalone files and `lake env lean` in a Lake project.
 Build imported modules with `lake build` first. Lean commands can execute
 code. These features apply only to the HTML part of a build.
 
-- `--lean-hover` shows inferred types, declaration comments and the goals
-  remaining after each tactic.
+- `--lean-hover` enables type and documentation hovers and expandable proof
+  states.
 - `--elaborated-deps` reads constants from elaborated types and proof terms.
   Imported declarations outside the document do not become nodes.
   Lean errors fail the build. If a name is missing or ambiguous after
@@ -51,6 +51,12 @@ code. These features apply only to the HTML part of a build.
   skipping ambiguous text matches. Other edges still use Lean's results.
 - `--lean-analysis` enables both features with one Lean pass per relevant
   file, just like combining the two individual flags.
+
+Select the small arrow after `by` to see the initial goal. The arrow after
+each tactic shows the hypotheses and goals remaining after that step.
+Select it again to collapse the state. You can leave several lines open
+to compare steps. When tactics share a line, their arrows switch between
+states below that line. With an arrow focused, press Enter or Space.
 
 Hover over a term or focus it with Tab. The underline marks the expression
 whose type Lean inferred. For example, hovering over `∧` in `P ∧ Q`

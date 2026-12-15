@@ -214,12 +214,12 @@ size_t lean_hover_start(int file, size_t start) {
     return lo;
 }
 
-/* Pick the most specific term and tactic independently. Return the next possible boundary. */
+/* Types cover a range. Proof states belong only at the end of a step. */
 size_t lean_hover_pick(int file, size_t block_end, size_t pos, size_t limit,
                        size_t *first, HoverSpan *span) {
     HoverFile *entries = &hover_files[file];
     while (*first < entries->len && entries->hints[*first].end <= pos) (*first)++;
-    size_t best_type = (size_t)-1, best_tactic = (size_t)-1;
+    size_t best_type = (size_t)-1;
     const HoverHint *term = NULL, *tactic = NULL;
     for (size_t i = *first; i < entries->len; i++) {
         const HoverHint *hint = &entries->hints[i];
@@ -228,23 +228,23 @@ size_t lean_hover_pick(int file, size_t block_end, size_t pos, size_t limit,
         if (hint->start > pos) { limit = hint->start; break; }
         if (hint->end < limit) limit = hint->end;
         size_t width = hint->end - hint->start;
-        if (hint->tactic && width < best_tactic) {
-            tactic = hint;
-            best_tactic = width;
-        } else if (!hint->tactic && width < best_type) {
+        if (hint->tactic) {
+            /* At a shared end keep the outer step, e.g. the remaining
+             * branches after "· exact h", not just the closed subgoal. */
+            if (!tactic || hint->end < tactic->end) tactic = hint;
+        } else if (width < best_type) {
             term = hint;
             best_type = width;
         }
     }
-    const HoverHint *range = term ? term : tactic;
-    if (range) {
-        span->start = range->start;
-        span->end = range->end;
-        span->doc = range->doc;
-        span->binder = range->binder;
-        span->type = term ? term->text : NULL;
-        span->goals = tactic ? tactic->text : NULL;
+    if (term) {
+        span->start = term->start;
+        span->end = term->end;
+        span->doc = term->doc;
+        span->binder = term->binder;
+        span->type = term->text;
     }
+    if (tactic && tactic->end == limit) span->step_goals = tactic->text;
     return limit;
 }
 

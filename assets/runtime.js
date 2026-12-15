@@ -7,6 +7,38 @@ document.addEventListener('DOMContentLoaded',()=>{
   const opensDefinition=event=>!event.defaultPrevented&&!event.shiftKey&&!event.altKey&&
     (event.type==='keydown'||event.button===0)&&(event.type==='dblclick'||modified(event));
   const shortcutLabel=mac?'Command-click':'Ctrl-click';
+  if(document.querySelector('.lean-step')){
+    let stateId=0;
+    document.addEventListener('click',event=>{
+      const step=event.target.closest?.('.lean-step');
+      if(!step)return;
+      // Keep comments and same-line tactics together. Only the selected
+      // step on this line changes, so other lines can stay open for comparison.
+      let end=step;
+      while(end.nextSibling&&!end.nextSibling.classList?.contains('lean-state')&&
+            !end.nextSibling.textContent.includes('\n'))end=end.nextSibling;
+      const previous=end.nextSibling;
+      if(previous?.classList?.contains('lean-state')){
+        const owner=previous.step;
+        owner.setAttribute('aria-expanded','false');
+        owner.removeAttribute('aria-controls');
+        owner.title='Show proof state';
+        previous.remove();
+        if(owner===step)return;
+      }
+      const state=document.createElement('span');
+      state.className='lean-state';
+      state.id='lean-state-'+(++stateId);
+      state.step=step;
+      const goals=document.createElement('span');
+      goals.textContent=step.dataset.leanGoals;
+      state.append(goals);
+      end.after(state);
+      step.setAttribute('aria-controls',state.id);
+      step.setAttribute('aria-expanded','true');
+      step.title='Hide proof state';
+    });
+  }
   if(hasHints||dependencyGraph){
     const updateModifier=event=>{
       document.documentElement.classList.toggle('lean-modifier',modified(event));
@@ -37,6 +69,8 @@ document.addEventListener('DOMContentLoaded',()=>{
       clearUnderline();
       const [start,end]=target.dataset.leanRange.split(' ').map(Number);
       const inside=el=>{
+        // An inline proof can split a single term, e.g. (by assumption).
+        if(el?.classList.contains('lean-step'))return true;
         if(!el?.dataset.leanRange)return false;
         const [a,b]=el.dataset.leanRange.split(' ').map(Number);
         return start<=a&&b<=end;
@@ -85,14 +119,11 @@ document.addEventListener('DOMContentLoaded',()=>{
       underline(target);
       tooltip.replaceChildren();
       tooltip.scrollTop=0;
-      for(const [label,value] of [['Type',target.dataset.leanType],['Goals after tactic',target.dataset.leanGoals]]){
-        if(!value)continue;
-        const title=document.createElement('strong');
-        title.textContent=label;
-        const text=document.createElement('div');
-        text.textContent=value.trim();
-        tooltip.append(title,text);
-      }
+      const title=document.createElement('strong');
+      title.textContent='Type';
+      const text=document.createElement('div');
+      text.textContent=target.dataset.leanType.trim();
+      tooltip.append(title,text);
       const template=target.dataset.leanDoc&&document.getElementById(target.dataset.leanDoc);
       if(template?.content){
         const doc=document.createElement('div');

@@ -49,11 +49,17 @@ class MyneTests(unittest.TestCase):
                 super().__init__()
                 self.stack: list[tuple[str, int | None]] = []
                 self.hints: list[tuple[dict[str, str | None], str]] = []
+                self.steps: list[tuple[str, str]] = []
+                self.code = ""
 
             def handle_starttag(self, tag, attrs):
+                attrs = dict(attrs)
+                if tag == "code":
+                    self.code = ""
+                if tag == "button" and attrs.get("class") == "lean-step":
+                    self.steps.append((self.code.splitlines()[-1], attrs["data-lean-goals"]))
                 if tag != "span":
                     return
-                attrs = dict(attrs)
                 index = None
                 if attrs.get("class") == "lean-hint":
                     index = len(self.hints)
@@ -65,6 +71,7 @@ class MyneTests(unittest.TestCase):
                     self.stack.pop()
 
             def handle_data(self, data):
+                self.code += data
                 for _, index in self.stack:
                     if index is not None:
                         attrs, text = self.hints[index]
@@ -83,6 +90,9 @@ class MyneTests(unittest.TestCase):
                 "  · exact a\n"
                 "/-- A dependency on keep. -/\n"
                 "theorem next (a : True) : True ∧ True := keep True a\n"
+                "/-- Inline steps with a comment. -/\n"
+                "theorem inlineSteps : True → True → True := by\n"
+                "  intro a b; exact a -- done\n"
                 '#eval IO.FS.withFile "passes.log" .append fun f => f.putStrLn "Main"\n'
             )
             (base / "Main.lean").write_bytes(source.replace("\n", "\r\n").encode("utf-8"))
@@ -91,6 +101,7 @@ class MyneTests(unittest.TestCase):
             self.assertEqual(default.returncode, 0, default.stderr)
             page = base / "out/html/index.html"
             self.assertNotIn("data-lean-type", page.read_text(encoding="utf-8"))
+            self.assertNotIn("data-lean-goals", page.read_text(encoding="utf-8"))
             default_tex = (base / "out/tex/Main.tex").read_bytes()
 
             passes = base / "passes.log"
@@ -119,11 +130,21 @@ class MyneTests(unittest.TestCase):
                                 for attrs, text in document.hints))
             self.assertTrue(any(text.strip() == "a" and attrs.get("data-lean-type") == "α"
                                 for attrs, text in document.hints))
-            self.assertTrue(any(text.strip() == "constructor" and
-                                (attrs.get("data-lean-goals") or "").count("⊢ α") == 2
-                                for attrs, text in document.hints))
-            self.assertTrue(any(text.strip() == "exact" and attrs.get("data-lean-goals") == "no goals"
-                                for attrs, text in document.hints))
+            self.assertTrue(all("data-lean-goals" not in attrs for attrs, _ in document.hints))
+            self.assertEqual([line for line, _ in document.steps], [
+                "theorem keep (α : Prop) (a : α) : α ∧ α := by",
+                "  constructor", "  · exact id a", "  · exact a",
+                "theorem inlineSteps : True → True → True := by",
+                "  intro a b", "  intro a b; exact a",
+            ])
+            goals = [state for _, state in document.steps]
+            self.assertIn("⊢ α ∧ α", goals[0])
+            self.assertEqual(goals[1].count("⊢ α"), 2)
+            self.assertEqual(goals[2].count("⊢ α"), 1)
+            self.assertIn("case right", goals[2])
+            self.assertEqual(goals[3], "no goals")
+            self.assertIn("⊢ True", goals[5])
+            self.assertEqual(goals[6], "no goals")
             raw = (base / "Main.lean").read_bytes()
             conjunctions = []
             for attrs, text in document.hints:

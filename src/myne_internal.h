@@ -189,7 +189,7 @@ void lean_hover_parse_line(char *line, int file);
 void lean_hover_sort(int file);
 size_t lean_hover_start(int file, size_t start);
 typedef struct {
-    const char *type, *goals;
+    const char *type, *step_goals;
     size_t start, end, doc;
     int binder;
 } HoverSpan;

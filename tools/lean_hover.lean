@@ -55,6 +55,17 @@ private def termName? (ctx : ContextInfo) (ti : TermInfo) : Option Name := do
     return ctx.currNamespace ++ localDecl.userName
   fn.constName?
 
+-- Lean also records states on separators, individual intro binders and
+-- enclosing tactic sequences. Only "by" needs the incoming proof state.
+private def proofStep? (ti : TacticInfo) : Option (MetavarContext × List MVarId) := do
+  if ti.stx.isOfKind `«by» then return (ti.mctxBefore, ti.goalsBefore)
+  guard (!ti.stx.isAtom && !ti.stx.isIdent)
+  guard (ti.elaborator != `Lean.Elab.Tactic.evalWithAnnotateState)
+  match ti.stx.getKind with
+  | `Lean.cdotTk | `Lean.Parser.Term.hole | `Lean.Parser.Term.byTactic
+  | `Lean.Parser.Tactic.tacticSeq | `Lean.Parser.Tactic.tacticSeq1Indented => none
+  | _ => some (ti.mctxAfter, ti.goalsAfter)
+
 private def writeInfo (out : IO.FS.Handle) (env : Environment) (docs : IO.Ref HoverDocs)
     (ctx : ContextInfo) (info : Info) : IO Unit := do
   let some range := info.range? | return
@@ -67,13 +78,17 @@ private def writeInfo (out : IO.FS.Handle) (env : Environment) (docs : IO.Ref Ho
         Meta.ppExpr (← instantiateMVars (← Meta.inferType ti.expr))
       pure (some (type.pretty, some ti))
     | .ofTacticInfo ti =>
-      if ti.elaborator == `Lean.Elab.Tactic.evalWithAnnotateState then pure none else
-      let goals ← ({ ctx with mctx := ti.mctxAfter } : ContextInfo).ppGoals ti.goalsAfter
-      pure (some (goals.pretty, none))
+      match proofStep? ti with
+      | none => pure none
+      | some (mctx, goals) =>
+        let state ← ({ ctx with mctx } : ContextInfo).ppGoals goals
+        pure (some (state.pretty.trimAscii.toString, none))
     | _ => pure none
     catch _ => pure none -- Some backtracked terms no longer have enough context for printing.
   if let some (contents, term?) := data then
-    if contents.utf8ByteSize <= 8192 then
+    -- A state is stored once per step, even when a large context would
+    -- exceed the limit for repeated type tooltips.
+    if term?.isNone || contents.utf8ByteSize <= 8192 then
       let (kind, id) ← match term? with
         | some ti => do
           if let some name := termName? ctx ti then
