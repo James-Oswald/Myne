@@ -1,6 +1,6 @@
 /-!
-# A Short Guide to Myne
+# Classical Propositional Logic
 
 \input{Chapters/Introduction.lean}
-\input{Chapters/Arithmetic.lean}
+\input{Chapters/Logic.lean}
 -/

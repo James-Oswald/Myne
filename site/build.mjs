@@ -32,8 +32,8 @@ const markdown = new Marked({
     const [path, hash] = token.href.split('#');
     if (!path || path.startsWith('https://')) return;
     const file = statSync(resolve('docs', path));
-    if (path === '../site/ten-dots.png') {
-      token.href = '../ten-dots.png';
+    if (path === '../site/adequacy.png') {
+      token.href = '../adequacy.png';
     } else if (path.startsWith('../')) {
       token.href = repo + (file.isDirectory() ? '/tree/' : '/blob/') + 'main/' + token.href.slice(3);
     } else {
@@ -92,7 +92,7 @@ function writePage(path, title, body, base = '') {
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out + '/docs', { recursive: true });
 cpSync('site/style.css', out + '/style.css');
-cpSync('site/ten-dots.png', out + '/ten-dots.png');
+cpSync('site/adequacy.png', out + '/adequacy.png');
 cpSync('out/showcase/html', out + '/example', {
   recursive: true,
   // Exclude assets copied from an earlier local build in examples/showcase/out.

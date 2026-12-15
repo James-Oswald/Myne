@@ -965,32 +965,97 @@ assert.deepStrictEqual(mobileHidden(), [false,true,true,true,false]);
         self.assertTrue((project / "out/tex/thesis.cls").is_file())
         self.assertTrue((project / "out/tex/rpi_seal.png").is_file())
 
-    def test_showcase_capture_block(self) -> None:
+    def test_logic_showcase(self) -> None:
         project = REPO / "examples/showcase"
-        result = run(cwd=project)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        html = (project / "out/html/section-002.html").read_text()
-        self.assertEqual(html.count('class="lean-block'), 2)
-        first, second = html.split('class="lean-block', 2)[1:]
-        self.assertIn("def</span> double", first)
-        self.assertIn("double_eq_add", first)
-        self.assertIn("double_zero", second)
-        self.assertNotIn("--myne:end", html)
-        self.assertNotIn("@capture", html)
-        chapter_tex = (project / "out/tex/Chapters/Arithmetic.tex").read_text()
-        self.assertEqual(chapter_tex.count("\\begin{definition}"), 1)
-        self.assertEqual(chapter_tex.count("\\begin{theorem}"), 1)
-        self.assertIn("\\label{double_eq_add}", chapter_tex)
-        self.assertNotIn("theorem double_eq_add", chapter_tex)
-        document = (project / "out/tex/document.tex").read_text()
-        self.assertIn("\\bibliography{references}", document)
-        self.assertIn("\\input{Chapters/Arithmetic.tex}", document)
-        index = (project / "out/html/index.html").read_text()
-        self.assertIn('href="../tex/document.pdf"', index)
-        self.assertIn("custom.css", index)
-        self.assertIn("footnote", index)
-        self.assertIn("knuth1984", index)
-        self.assertTrue((project / "out/html/custom.css").is_file())
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp)
+            result = run("-o", temp, cwd=project)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            index = (out / "html/index.html").read_text()
+            self.assertIn('href="../tex/document.pdf"', index)
+            self.assertIn("custom.css", index)
+            self.assertIn("Every individual derivation", index)
+            self.assertIn("gentzen1935", index)
+            self.assertIn("Theorem 3.2</a>", index)
+            self.assertIn("Theorem 6.3</a>", index)
+            self.assertTrue((out / "html/custom.css").is_file())
+
+            sections = sorted((out / "html").glob("section-*.html"))
+            html = "\n".join(p.read_text() for p in sections)
+            blocks = html.split('class="lean-block ')[1:]
+            source = (project / "Chapters/Logic.lean").read_text()
+            names = re.findall(
+                r"^(?:noncomputable )?(?:inductive|abbrev|def|theorem) (\w+)",
+                source, re.MULTILINE,
+            )
+            self.assertEqual(len(blocks), len(names))
+            for name, block in zip(names, blocks):
+                with self.subTest(name=name):
+                    prose, code = block.split('<pre class="lean-code">', 1)
+                    self.assertIn(name, code)
+                    self.assertIn('class=statement-title', prose)
+                    self.assertIn('<div class=math>$$', prose)
+            self.assertIn("Formula.impl", blocks[0])
+            self.assertNotIn("--myne:end", html)
+            self.assertNotIn("@capture", html)
+            self.assertIn(r"\mathrm{RAA}", html)
+
+            tex = (out / "tex/Chapters/Logic.tex").read_text()
+            self.assertEqual(tex.count("$$"), 2 * len(names))
+            for name in names:
+                self.assertIn(r"\label{" + name + "}", tex)
+            self.assertIn(r"\begin{theorem}[Strong completeness]", tex)
+            self.assertIn(r"\begin{corollary}[Peirce's law]", tex)
+            self.assertNotIn("theorem completeness", tex)
+            document = (out / "tex/document.tex").read_text()
+            self.assertIn(r"\bibliography{references}", document)
+            self.assertIn(r"\input{Chapters/Logic.tex}", document)
+
+    @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
+    def test_logic_showcase_proofs(self) -> None:
+        project = REPO / "examples/showcase"
+        source = (project / "Chapters/Logic.lean").read_text()
+        checks = """
+open Propositional
+example (Γ : Context) (A : Formula) :
+    Derives Γ A ↔ Entails Γ A := adequacy
+#print axioms Propositional.adequacy
+#print axioms Propositional.peirce
+"""
+        result = subprocess.run(
+            ["lean", "--stdin"], input=source + checks, text=True,
+            cwd=project, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("sorryAx", result.stdout)
+        self.assertNotIn("declaration uses 'sorry'", result.stdout)
+
+    def test_explicit_capture_with_member_comments(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base / "main.lean").write_text(
+                "/-! # Grouped declarations -/\n"
+                "/-!\n@name Doubling\n@capture block\n-/\n"
+                "/-- Add a number to itself. -/\ndef double (n : Nat) := n + n\n\n"
+                "/-- Unfold doubling. -/\n"
+                "theorem double_eq_add (n : Nat) : double n = n + n := rfl\n"
+                "--myne:end\n\n/-- Zero. -/\n"
+                "theorem double_zero : double 0 = 0 := rfl\n"
+            )
+            result = run("-i", "main.lean", "-f", "both", cwd=base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            html = (base / "out/html/index.html").read_text()
+            _, first, second = html.split('class="lean-block')
+            self.assertIn("def</span> double", first)
+            self.assertIn("double_eq_add", first)
+            self.assertIn("double_zero", second)
+            self.assertNotIn("--myne:end", html)
+            self.assertNotIn("@capture", html)
+            tex = (base / "out/tex/main.tex").read_text()
+            self.assertEqual(tex.count(r"\begin{definition}"), 1)
+            self.assertEqual(tex.count(r"\begin{theorem}"), 1)
+            self.assertIn(r"\label{double_eq_add}", tex)
+            self.assertNotIn("theorem double_eq_add", tex)
 
     def test_implicit_capture_keeps_member_docs_in_code_only(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

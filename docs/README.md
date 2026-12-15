@@ -21,7 +21,8 @@ they see the typeset mathematics.
 
 ## Example projects
 
-Start with [Ten dots](../examples/triangle/main.lean) for a single theorem.
-The [showcase](../examples/showcase) combines chapters, a bibliography,
-a custom stylesheet and a separate TeX root. For a longer document with
+The [propositional logic showcase](../examples/showcase) proves soundness
+and strong completeness for classical natural deduction. It includes
+typeset inference rules, a countermodel construction and Peirce's law.
+For a single theorem, see [Ten dots](../examples/triangle/main.lean). For a longer document with
 a local class and custom commands, see the [thesis example](../examples/thesis).

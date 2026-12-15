@@ -21,14 +21,16 @@ and Make. The executable is `bin/myne.exe`.
 ## Preview a theorem
 
 ```sh
-./bin/myne -i examples/triangle --serve
+./bin/myne -i examples/showcase -f html --serve
 ```
 
-Open the URL printed in the terminal. In [main.lean](../examples/triangle/main.lean),
-change the text after `@name`, save and watch the heading change. Use
-**Hide Lean code** to see the reader's view. Press Ctrl+C to stop the server.
+Open the URL printed in the terminal and follow **Completeness**.
+The final corollary links both directions of the equivalence. Try
+**Hide Lean code** to read the mathematical argument by itself, or edit
+[Logic.lean](../examples/showcase/Chapters/Logic.lean) and save to refresh
+the preview. Press Ctrl+C to stop the server.
 
-![The ten-dot triangle, equation and Lean proof in Myne](../site/ten-dots.png)
+![Soundness and completeness for classical natural deduction](../site/adequacy.png)
 
 ## Start a project
 

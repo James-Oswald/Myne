@@ -1,12 +1,30 @@
-\documentclass{report}
-\usepackage{amsmath,amssymb,natbib}
-\title{A Short Guide to Myne}
-\author{Myne examples}
+\documentclass[11pt]{article}
+\usepackage[hmargin=1in,vmargin=0.85in]{geometry}
+\usepackage{amsmath,amssymb,amsthm,aliascnt,natbib,needspace}
+\usepackage[hidelinks]{hyperref}
+\usepackage[capitalize]{cleveref}
+\newtheorem{theorem}{Theorem}[section]
+\newaliascnt{lemma}{theorem}
+\newtheorem{lemma}[lemma]{Lemma}
+\aliascntresetthe{lemma}
+\newaliascnt{corollary}{theorem}
+\newtheorem{corollary}[corollary]{Corollary}
+\aliascntresetthe{corollary}
+\theoremstyle{definition}
+\newaliascnt{definition}{theorem}
+\newtheorem{definition}[definition]{Definition}
+\aliascntresetthe{definition}
+\AddToHook{env/lemma/before}{\Needspace{7\baselineskip}}
+\title{Classical Propositional Logic\\
+  \large Soundness and Completeness for Natural Deduction}
+\author{}
 \date{}
 \begin{document}
 \maketitle
 \input{Chapters/Introduction.lean}
-\input{Chapters/Arithmetic.lean}
+\tableofcontents
+\clearpage
+\input{Chapters/Logic.lean}
 \bibliographystyle{plainnat}
 \bibliography{references}
 \end{document}

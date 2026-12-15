@@ -9,10 +9,10 @@ two files in reading order.
 
 ```lean
 /-!
-# A Short Guide to Myne
+# Classical Propositional Logic
 
 \input{Chapters/Introduction.lean}
-\input{Chapters/Arithmetic.lean}
+\input{Chapters/Logic.lean}
 -/
 ```
 
@@ -84,7 +84,7 @@ appendix sections. Markers must be paired and cannot nest.
 Set `texRoot` to use a separate LaTeX document for TeX and PDF
 output. Myne follows that document's usual `\input` and `\include` commands.
 Import each Lean chapter at the point it belongs, for example
-`\input{Chapters/Arithmetic.lean}`.
+`\input{Chapters/Logic.lean}`.
 Myne rewrites it to the generated TeX path and adds its theorem and reference
 setup to the generated preamble. A local class such as `\documentclass{thesis}`
 is resolved relative to the source TeX file first. The document in `root`

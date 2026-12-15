@@ -1,10 +1,28 @@
-.lean-block {
-  border-left: 0.25rem solid #305a86;
+/* Fit the citation and footnote beside the introduction. */
+@media (min-width: 1101px) {
+  main:not(.dependency-page) { margin-right: 15rem; }
 }
 
-/* Leave space for the introduction's footnote and citation. */
-@media (min-width: 1101px) {
-  main:not(.dependency-page) {
-    margin-right: 15rem;
-  }
+main:not(.dependency-page) { line-height: 1.6; }
+.lean-block { border-left: 4px solid #527393; }
+.lean-block header { border-radius: 0 .55rem 0 0; }
+.lean-block.lemma { border-left-color: #24746b; }
+.lean-block.theorem, .lean-block.corollary { border-left-color: #6543a6; }
+:root:not([data-theme=dark]) :is(.theorem, .corollary) header {
+  background: #f1edfb;
+  color: #4d3089;
+}
+.lean-code { white-space: pre; }
+.lean-doc .katex-display { padding-block: .3rem; }
+@media (max-width: 600px) {
+  .lean-doc { padding: .8rem; }
+  .lean-doc .katex-display { font-size: .84em; }
+}
+
+@media (max-width: 700px) {
+  .site-header { flex-wrap: wrap; gap: .5rem; padding: .6rem 1rem; }
+  .header-actions { flex-wrap: wrap; gap: .4rem; }
+  .header-action { padding: .3rem .45rem; font-size: .8rem; }
+  main:not(.dependency-page) { padding-top: 1rem; }
+  main:not(.dependency-page) h1 { font-size: 2rem; }
 }

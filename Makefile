@@ -47,7 +47,7 @@ $(BIN_DIR)/%.o: src/%.c src/myne_internal.h | $(BIN_DIR)
 $(BIN_DIR)/assets.o: src/app_assets.inc src/katex_assets.inc
 
 site: $(MYNE)
-	./$(MYNE) -i examples/showcase -f html -o "$(CURDIR)/out/showcase"
+	./$(MYNE) -i examples/showcase -f html $(SHOWCASE_FLAGS) -o "$(CURDIR)/out/showcase"
 	node site/build.mjs
 
 pdfs: basic-pdf annotations-pdf thesis-pdf showcase-pdf triangle-pdf

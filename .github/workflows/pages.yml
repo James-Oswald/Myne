@@ -21,7 +21,13 @@ jobs:
         with:
           node-version: 22
       - run: npm ci --prefix site --ignore-scripts
-      - run: make site CC=cc
+      - name: Install Lean for the logic example
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends elan
+          elan toolchain install leanprover/lean4:v4.36.0
+          elan default leanprover/lean4:v4.36.0
+      - run: make site CC=cc SHOWCASE_FLAGS=--lean-analysis
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:

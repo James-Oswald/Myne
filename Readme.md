@@ -12,12 +12,13 @@ KaTeX. You can preview the HTML without installing Lean or LaTeX.
 git clone --recurse-submodules https://github.com/James-Oswald/Myne.git
 cd Myne
 make
-./bin/myne -i examples/triangle --serve
+./bin/myne -i examples/showcase -f html --serve
 ```
 
-Open the URL Myne prints. Try editing [the Lean source](examples/triangle/main.lean)
-and saving it to refresh the preview.
+Open the URL Myne prints to explore [soundness and completeness for
+classical natural deduction](examples/showcase/Chapters/Logic.lean).
+With Lean installed, add `--lean-analysis` to inspect types and proof states.
 
-![Myne renders ten dots in four rows, the sum 1 + 2 + 3 + 4 = 10, and its Lean proof.](site/ten-dots.png)
+![A formula is derivable exactly when it holds in every model of the assumptions.](site/adequacy.png)
 
 [Website](https://james-oswald.github.io/Myne/) · [Documentation](docs/README.md) · [Example project](examples/showcase)

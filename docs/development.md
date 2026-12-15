@@ -33,7 +33,11 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory out/site
 
 Open `http://127.0.0.1:8080/`. Run `make site` again after edits.
 The site uses the Markdown files in `docs/` and an HTML build of the
-[showcase](../examples/showcase). Keep links relative in Markdown so they
+[showcase](../examples/showcase). To match the published example, install
+Lean 4.36.0 and run `make site SHOWCASE_FLAGS=--lean-analysis`. This enables
+proof-state tooltips and dependencies computed by Lean.
+
+Keep links relative in Markdown so they
 work both on GitHub and under the Pages project path. Add new guides to
 the [index](README.md) and [site navigation](../site/build.mjs).
 
