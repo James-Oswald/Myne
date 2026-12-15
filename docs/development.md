@@ -38,8 +38,8 @@ example page link to `out/site/tex/document.pdf`. To match the published example
 Lean 4.36.0 and run `make site SHOWCASE_FLAGS=--lean-analysis`. This enables
 proof-state tooltips and dependencies computed by Lean. The homepage builds
 both panes from [Conjunction.lean](../examples/conjunction/Conjunction.lean).
-Keep it to a single documented theorem. The site build compares the source
-pane with the file readers can download.
+Keep it to a single documented theorem. Pages checks that the source pane
+matches the downloadable file and only the web output offers hovers.
 
 Keep links relative in Markdown so they
 work both on GitHub and under the Pages project path. Add new guides to

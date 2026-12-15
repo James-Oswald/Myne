@@ -67,9 +67,6 @@ figcaption { margin: .85rem 0 2.3rem; text-align: center; }
 .source .pane-title { border-color: #ffffff26; }
 .source .pane-title a, .doc-comment { color: #bed8ff; }
 .source .kw, .doc-comment b { color: #ffcf6d; }
-.source .lean-step { color: #bfdbff; background: #87b5ff24; }
-.source .lean-step:is(:hover, :focus-visible, [aria-expanded=true]) { background: #87b5ff55; }
-.source .lean-state > span { background: #ffffff0d; }
 .demo pre, .demo pre code { font: clamp(.8rem, 1.11vw, 1rem)/1.65 ui-monospace, Consolas, monospace; }
 .source pre { margin: 0; padding: 1.15rem 1.4rem; }
 .output .pane-title { color: var(--navy); }

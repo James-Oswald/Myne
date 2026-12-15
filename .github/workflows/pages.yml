@@ -31,9 +31,17 @@ jobs:
       - name: Check the interactive homepage and downloads
         run: |
           cmp examples/conjunction/Conjunction.lean out/site/Conjunction.lean
-          grep -Fq 'data-lean-goal-hints="0 ' out/site/index.html
-          grep -Fq 'data-lean-goal-hints="1 ' out/site/index.html
-          grep -Fq 'id="lean-value-1-' out/site/index.html
+          python3 - <<'PY'
+          from html import unescape
+          from pathlib import Path
+          import re
+          page = Path('out/site/index.html').read_text()
+          source, output = page.split('<section class="output"')
+          code = source.split('<pre><code>')[1].split('</code></pre>')[0]
+          assert unescape(re.sub('<[^>]+>', '', code)) == Path('out/site/Conjunction.lean').read_text().rstrip()
+          assert 'lean-hint' not in source and 'lean-step' not in source
+          assert 'data-lean-goal-hints' in output and 'id="lean-value-' in output
+          PY
           grep -Fq 'brew install' out/site/docs/downloads.html
       - name: Check the published paper and its links
         run: |

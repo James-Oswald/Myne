@@ -56,33 +56,24 @@ const markdown = new Marked({
   },
 });
 
-// Both views use the same highlighted declaration and Lean data. Keep local
-// definition jumps inside the pane where the reader clicked.
+// Display the actual file on the left. Only the rendered theorem on the
+// right gets Myne's interactive markup and Lean templates.
 function homepage() {
   const source = read('examples/conjunction/Conjunction.lean');
-  const html = read('out/conjunction/html/index.html').replaceAll('data-lean-def="index.html#', 'data-lean-def="#');
+  const html = read('out/conjunction/html/index.html');
   const output = html.match(/<div class="lean-block theorem">[\s\S]*?(?=<\/main>)/)?.[0];
-  const code = output?.match(/<pre class="lean-code"><code>([\s\S]*?)<\/code><\/pre>/)?.[1];
   const comment = source.match(/^\/--[\s\S]*?-\/\s*/)?.[0];
-  if (!code || !comment || comment + code.replace(/<[^>]+>/g, '') !== source.trimEnd()) {
-    throw new Error('Homepage example must reproduce Conjunction.lean');
-  }
-  const doc = comment.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
-    .replace(/^@\w+/gm, '<b>$&</b>');
-  // Goal and tooltip terms resolve their definition links from value
-  // templates. Give the source its own file number, sharing the doc text.
-  const values = output.match(/<template id="lean-value-.*?<\/template>/gs) ?? [];
-  const highlighted = (code + values.join(''))
-    .replaceAll('id="decl-', 'id="source-decl-')
-    .replaceAll('lean-def-0-', 'lean-def-1-')
-    .replaceAll('lean-value-0-', 'lean-value-1-')
-    .replaceAll('-hints="0 ', '-hints="1 ');
-  const hint = code.includes('data-lean-goal-hints')
-    ? 'Hover over <code>h</code> on either side, then over <code>∧</code> in its type. Open the arrow after <code>intro h</code> to see the goal.'
+  if (!output || !comment) throw new Error('Expected a documented theorem in Conjunction.lean');
+  const escape = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;');
+  const doc = escape(comment).replace(/^@\w+/gm, '<b>$&</b>');
+  const code = escape(source.slice(comment.length).trimEnd())
+    .replace(/\b(theorem|by)\b/g, '<span class="kw">$&</span>');
+  const hint = output.includes('data-lean-goal-hints')
+    ? 'In the web output, hover over <code>h</code>, then over <code>∧</code> in its type. Open the arrow after <code>intro h</code> to see the goal.'
     : 'The doc comment becomes the statement and proof above the Lean code.';
   return read('site/home.html')
-    .replace('<!-- source -->', () => `<span class="doc-comment">${doc}</span>${highlighted}`)
-    .replace('<!-- output -->', () => output)
+    .replace('<!-- source -->', () => `<span class="doc-comment">${doc}</span>${code}`)
+    .replace('<!-- output -->', () => output.replaceAll('data-lean-def="index.html#', 'data-lean-def="#'))
     .replace('<!-- hint -->', hint);
 }
 
