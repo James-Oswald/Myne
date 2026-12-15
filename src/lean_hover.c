@@ -2,8 +2,8 @@
 
 typedef struct {
     size_t start, end, order, doc;
-    char *text;
-    int tactic, binder;
+    char *text, *expr;
+    unsigned char tactic, binder, synthetic_head;
 } HoverHint;
 
 typedef struct {
@@ -40,7 +40,10 @@ void lean_hover_clear(void) {
     memset(pending, 0, sizeof(pending));
     for (int file = 0; file < nfiles; file++) {
         HoverFile *entries = &hover_files[file];
-        for (size_t i = 0; i < entries->len; i++) free(entries->hints[i].text);
+        for (size_t i = 0; i < entries->len; i++) {
+            free(entries->hints[i].text);
+            free(entries->hints[i].expr);
+        }
         free(entries->hints);
         for (size_t i = 0; i < entries->ndocs; i++) {
             free(entries->docs[i].text);
@@ -112,11 +115,14 @@ void lean_hover_parse_line(char *line, int file) {
         entries->docs[entries->ndocs++] = doc;
         return;
     }
-    int tactic = 0, binder = 0;
+    int tactic = 0, binder = 0, synthetic_head = 0;
     if (!strncmp(data, "tactic\t", 7)) {
         tactic = 1;
         data += 7;
     } else if (!strncmp(data, "term\t", 5)) {
+        data += 5;
+    } else if (!strncmp(data, "head\t", 5)) {
+        synthetic_head = 1;
         data += 5;
     } else if (!strncmp(data, "binder\t", 7)) {
         binder = 1;
@@ -134,7 +140,13 @@ void lean_hover_parse_line(char *line, int file) {
         if (!hints) exit(2);
         entries->hints = hints;
     }
-    entries->hints[entries->len] = (HoverHint){start, end, entries->len, doc, decode(data), tactic, binder};
+    char *expr = strchr(data, '\t');
+    if (expr) *expr++ = 0;
+    entries->hints[entries->len] = (HoverHint){
+        .start = start, .end = end, .order = entries->len, .doc = doc,
+        .text = decode(data), .expr = expr && *expr ? decode(expr) : NULL,
+        .tactic = tactic, .binder = binder, .synthetic_head = synthetic_head,
+    };
     entries->len++;
 }
 
@@ -143,6 +155,7 @@ static int compare_hint(const void *left, const void *right) {
     if (a->start != b->start) return a->start < b->start ? -1 : 1;
     if (a->end != b->end) return a->end < b->end ? -1 : 1;
     if (a->tactic != b->tactic) return a->tactic - b->tactic;
+    if (a->synthetic_head != b->synthetic_head) return a->synthetic_head - b->synthetic_head;
     return (a->order > b->order) - (a->order < b->order);
 }
 
@@ -187,7 +200,8 @@ void lean_hover_sort(int file) {
     for (size_t i = 1; i < entries->len; i++) {
         HoverHint *a = &entries->hints[keep - 1], *b = &entries->hints[i];
         if (a->start == b->start && a->end == b->end && a->tactic == b->tactic) {
-            /* Keep the innermost type, even when only the outer node names a constant. */
+            /* Keep the innermost expression and type together, even when
+             * only the outer node names a constant. */
             if (a->binder && b->binder && a->doc && b->doc && a->doc != b->doc) {
                 /* Lean may introduce the same parameter again in the body. */
                 entries->docs[b->doc - 1].alias = a->doc;
@@ -196,6 +210,7 @@ void lean_hover_sort(int file) {
                 a->binder = b->binder;
             }
             free(b->text);
+            free(b->expr);
         } else {
             entries->hints[keep++] = *b;
         }
@@ -243,6 +258,7 @@ size_t lean_hover_pick(int file, size_t block_end, size_t pos, size_t limit,
         span->doc = term->doc;
         span->binder = term->binder;
         span->type = term->text;
+        span->expr = term->expr;
     }
     if (tactic && tactic->end == limit) span->step_goals = tactic->text;
     return limit;

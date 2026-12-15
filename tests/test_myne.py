@@ -81,6 +81,7 @@ class MyneTests(unittest.TestCase):
             base = Path(temp)
             config = base / "myne.toml"
             config.write_text('root = "Main.lean"\nformat = "both"\n')
+            large_atom = "𝛼" * 2200
             source = (
                 "/-! # Hover α -/\n"
                 "/-- A proof with several steps. -/\n"
@@ -93,6 +94,17 @@ class MyneTests(unittest.TestCase):
                 "/-- Inline steps with a comment. -/\n"
                 "theorem inlineSteps : True → True → True := by\n"
                 "  intro a b; exact a -- done\n"
+                "/-!\n@capture block\n@name Formulas\n@nl A shared grammar.\n-/\n"
+                "inductive Formula where\n"
+                "  | and : Formula → Formula → Formula\n"
+                "  | atom : String → Formula\n"
+                "open Formula\ninfixr:55 \" ⋏ \" => Formula.and\n--myne:end\n"
+                "/-- A nested formula. -/\n"
+                'def nested (A B : Formula) := (B ⋏ A) ⋏ atom "x < y & z"\n'
+                "/-- A term longer than the hover field limit. -/\n"
+                f'def large (A : Formula) := A ⋏\n  atom "{large_atom}"\n'
+                "/-- The constructor and its application share a source range. -/\n"
+                "def paired (A B : Formula) : Formula × Formula := ⟨A ⋏ B, B ⋏ A⟩\n"
                 '#eval IO.FS.withFile "passes.log" .append fun f => f.putStrLn "Main"\n'
             )
             (base / "Main.lean").write_bytes(source.replace("\n", "\r\n").encode("utf-8"))
@@ -101,6 +113,7 @@ class MyneTests(unittest.TestCase):
             self.assertEqual(default.returncode, 0, default.stderr)
             page = base / "out/html/index.html"
             self.assertNotIn("data-lean-type", page.read_text(encoding="utf-8"))
+            self.assertNotIn("data-lean-expr", page.read_text(encoding="utf-8"))
             self.assertNotIn("data-lean-goals", page.read_text(encoding="utf-8"))
             default_tex = (base / "out/tex/Main.tex").read_bytes()
 
@@ -152,6 +165,28 @@ class MyneTests(unittest.TestCase):
                     start, end = map(int, attrs["data-lean-range"].split())
                     conjunctions.append(raw[start:end].decode())
             self.assertEqual(conjunctions, ["α ∧ α", "True ∧ True"])
+            self.assertEqual([attrs["data-lean-expr"] for attrs, text in document.hints
+                              if text.strip() == "∧"], ["And α α", "And True True"])
+            # The operators share documentation and a jump target, but only
+            # the outermost notation of each selected expression expands.
+            constructor = next(attrs for attrs, text in document.hints if text == "and")
+            operators = [attrs for attrs, text in document.hints if text.strip() == "⋏"]
+            self.assertEqual([attrs["data-lean-expr"] for attrs in operators[:2]], [
+                "Formula.and B A", 'Formula.and (B ⋏ A) (atom "x < y & z")',
+            ])
+            large = operators[2]["data-lean-expr"]
+            start, end = map(int, operators[2]["data-lean-range"].split())
+            self.assertEqual(raw[start:end].decode(), f'A ⋏\r\n  atom "{large_atom}"')
+            self.assertTrue(large.startswith("Formula.and A"))
+            self.assertTrue(large.endswith("𝛼…"))
+            self.assertLessEqual(len(large.encode()), 8192)
+            for attrs in operators:
+                self.assertEqual(attrs["data-lean-type"], "Formula")
+                self.assertEqual(attrs["data-lean-doc"], constructor["data-lean-doc"])
+                self.assertEqual(attrs["data-lean-def"], "index.html#" + constructor["id"])
+            pair = next(attrs for attrs, text in document.hints if text.strip() == "⟨")
+            self.assertEqual(pair["data-lean-expr"], "Prod.mk (A ⋏ B) (B ⋏ A)")
+            self.assertEqual(pair["data-lean-type"], "Formula × Formula")
             # Even with CRLF and multibyte characters, each local use jumps
             # to its own parameter and the theorem use to its declaration.
             for name in ("keep", "α", "a"):
@@ -235,7 +270,7 @@ class MyneTests(unittest.TestCase):
             self.assertNotRegex(uses, r'data-lean-def="[^"]+"[^>]*>outside</span>')
 
     @unittest.skipUnless(shutil.which("node"), "Node.js is required")
-    def test_definition_double_click_and_platform_modifier(self) -> None:
+    def test_expression_tooltip_and_definition_shortcuts(self) -> None:
         script = r"""
 const assert = require('assert');
 const runtime = require('fs').readFileSync(process.argv[1], 'utf8');
@@ -243,13 +278,22 @@ for (const platform of ['Win32', 'MacIntel']) {
   const listeners = {}, visits = [];
   class Element {
     dataset = {};
+    style = {};
+    classList = {add() {}, remove() {}};
+    children = [];
+    append(...items) { this.children.push(...items); }
+    contains(el) { return this.children.includes(el); }
+    replaceChildren() { this.children = []; }
+    getBoundingClientRect() { return {top:50,bottom:65,left:10}; }
+    getClientRects() { return [this.getBoundingClientRect()]; }
     closest() { return this; }
     setAttribute() {}
+    removeAttribute() {}
     addEventListener() {}
   }
   const term = new Element();
   const document = {
-    body: {dataset:{}, append() {}},
+    body: new Element(),
     documentElement: {classList:{toggle() {}}},
     createElement: () => new Element(),
     querySelector: selector => selector === '.lean-hint' ? term : null,
@@ -269,6 +313,39 @@ for (const platform of ['Win32', 'MacIntel']) {
     return !!event.defaultPrevented;
   };
   const modifier = platform === 'MacIntel' ? {metaKey:true} : {ctrlKey:true};
+  term.dataset = {leanRange:'5 12', leanExpr:'Formula.and B A', leanType:'Formula'};
+  const tooltip = document.body.children[0];
+  dispatch('pointerover', {});
+  const fields = () => tooltip.children[0].children.map(el => el.textContent);
+  assert.deepStrictEqual(fields(), ['Expression', 'Formula.and B A', 'Type', 'Formula']);
+  const expression = tooltip.children[0].children[1];
+  tooltip.querySelector = selector => selector === '.' + expression.className ? expression : null;
+  const links = [];
+  tooltip.querySelectorAll = selector => selector === 'a[href]' ? links : [];
+  term.focus = expression.focus = function() { document.activeElement = this; };
+  term.focus();
+  expression.scrollHeight = expression.clientHeight = 80;
+  assert(!dispatch('keydown', {key:'Tab'}));
+  expression.scrollHeight = 800;
+  assert(dispatch('keydown', {key:'Tab'}));
+  assert.strictEqual(document.activeElement, expression);
+  assert(dispatch('keydown', {key:'Tab', shiftKey:true, target:expression}));
+  assert.strictEqual(document.activeElement, term);
+  expression.scrollHeight = 80;
+  links.push(new Element(), new Element());
+  links[0].focus = links[1].focus = term.focus;
+  assert(dispatch('keydown', {key:'Tab'}));
+  assert.strictEqual(document.activeElement, links[0]);
+  assert(!dispatch('keydown', {key:'Tab', target:links[0]}));
+  assert.strictEqual(document.activeElement, links[0]);
+  links[1].focus();
+  assert(!dispatch('keydown', {key:'Tab', target:links[1]}));
+  assert.strictEqual(document.activeElement, term);
+  dispatch('keydown', {key:'Escape'});
+  assert(tooltip.hidden);
+  delete term.dataset.leanExpr;
+  dispatch('pointerover', {});
+  assert.deepStrictEqual(fields(), ['Type', 'Formula']);
   assert(!dispatch('click', modifier));
   assert(!dispatch('dblclick', {}));
   term.dataset.leanDef = 'section-002.html#lean-def-2-9';

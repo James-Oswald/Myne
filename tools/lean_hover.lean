@@ -46,7 +46,7 @@ private def localId (out : IO.FS.Handle) (docs : IO.Ref HoverDocs) (fvar : FVarI
 -- Notation elaborates to an application. Recursive references still appear
 -- as auxiliary locals in the info tree, even after the definition is complete.
 private def termName? (ctx : ContextInfo) (ti : TermInfo) : Option Name := do
-  let fn := ti.expr.consumeMData.getAppFn
+  let fn := ti.expr.consumeMData.getAppFn.consumeMData
   if let .fvar id := fn then
     let localDecl ← ti.lctx.find? id
     guard localDecl.isAuxDecl
@@ -54,6 +54,31 @@ private def termName? (ctx : ContextInfo) (ti : TermInfo) : Option Name := do
       if localDecl.userName.isSuffixOf parent then return parent
     return ctx.currNamespace ++ localDecl.userName
   fn.constName?
+
+-- Expand only the outer notation. Let Lean choose arguments and parentheses
+-- as usual, so a nested term reads e.g. Formula.conj A (B ⋎ C).
+open PrettyPrinter.Delaborator in
+private def hoverExpr (expr : Expr) (name? : Option Name) : MetaM String := do
+  let e := (← instantiateMVars expr).consumeMData
+  let some name := name? | return (← Meta.ppExpr e).pretty
+  let name := privateToUserName name
+  if !e.isApp then return name.toString
+  let head (explicit : Bool) : Delab := do
+    let id := mkIdent name
+    if explicit then `(@$id) else `($id)
+  try
+    let fmt ← PrettyPrinter.ppExprWithInfos e
+      (delab := delabAppCore e.getAppNumArgs head (unexpand := false))
+    return fmt.fmt.pretty
+  catch _ => return name.toString ++ " …"
+
+-- Bound fields repeated across spans, keeping the head of even a very
+-- large application. Proof states are stored once and need no such limit.
+private def hoverField (s : String) : String :=
+  let limit := 8192
+  if s.utf8ByteSize <= limit then encode s else
+    let stop := s.posLE ⟨limit - "…".utf8ByteSize⟩
+    encode (s.extract s.startPos stop) ++ "…"
 
 -- Lean also records states on separators, individual intro binders and
 -- enclosing tactic sequences. Only "by" needs the incoming proof state.
@@ -70,35 +95,36 @@ private def writeInfo (out : IO.FS.Handle) (env : Environment) (docs : IO.Ref Ho
     (ctx : ContextInfo) (info : Info) : IO Unit := do
   let some range := info.range? | return
   if range.start >= range.stop || info.stx.isOfKind nullKind then return
-  let data ← try
-    match info with
-    | .ofTermInfo ti =>
-      if ti.expr.isSyntheticSorry then pure none else
-      let type ← ti.runMetaM ctx do
-        Meta.ppExpr (← instantiateMVars (← Meta.inferType ti.expr))
-      pure (some (type.pretty, some ti))
-    | .ofTacticInfo ti =>
-      match proofStep? ti with
-      | none => pure none
-      | some (mctx, goals) =>
-        let state ← ({ ctx with mctx } : ContextInfo).ppGoals goals
-        pure (some (state.pretty.trimAscii.toString, none))
-    | _ => pure none
-    catch _ => pure none -- Some backtracked terms no longer have enough context for printing.
-  if let some (contents, term?) := data then
-    -- A state is stored once per step, even when a large context would
-    -- exceed the limit for repeated type tooltips.
-    if term?.isNone || contents.utf8ByteSize <= 8192 then
-      let (kind, id) ← match term? with
-        | some ti => do
-          if let some name := termName? ctx ti then
-            let (id, offset) ← docId out env docs ctx.fileMap name
-            pure (if offset == some range.start.byteIdx then "binder" else "term", id)
-          else if let .fvar fvar := ti.expr.consumeMData then
-            pure (if ti.isBinder then "binder" else "term", ← localId out docs fvar)
-          else pure ("term", 0)
-        | none => pure ("tactic", 0)
-      out.putStrLn s!"MYNE_HOVER\t{kind}\t{range.start.byteIdx}\t{range.stop.byteIdx}\t{id}\t{encode contents}"
+  let offsets := s!"{range.start.byteIdx}\t{range.stop.byteIdx}"
+  match info with
+  | .ofTermInfo ti =>
+    if ti.expr.isSyntheticSorry then return
+    let name? := termName? ctx ti
+    -- Some backtracked terms no longer have enough context for printing.
+    let (type, expr) ← try
+      ti.runMetaM ctx do
+        let type ← Meta.ppExpr (← instantiateMVars (← Meta.inferType ti.expr))
+        let expr ← try hoverExpr ti.expr name? catch _ => pure ""
+        return (type.pretty, expr)
+    catch _ => return
+    let (binder, id) ← if let some name := name? then do
+        let (id, offset) ← docId out env docs ctx.fileMap name
+        pure (offset == some range.start.byteIdx, id)
+      else if let .fvar fvar := ti.expr.consumeMData then
+        pure (ti.isBinder, ← localId out docs fvar)
+      else pure (false, 0)
+    -- In ⟨a, b⟩ Lean gives the generated constructor identifier the entire
+    -- application's range. Use that identifier only as a fallback.
+    let kind := if binder then "binder"
+      else if ti.stx.isIdent && ti.expr.consumeMData.isConst &&
+          (ti.stx.getHeadInfo matches .synthetic ..) then "head"
+      else "term"
+    out.putStrLn s!"MYNE_HOVER\t{kind}\t{offsets}\t{id}\t{hoverField type}\t{hoverField expr}"
+  | .ofTacticInfo ti =>
+    let some (mctx, goals) := proofStep? ti | return
+    let state ← try ({ ctx with mctx } : ContextInfo).ppGoals goals catch _ => return
+    out.putStrLn s!"MYNE_HOVER\ttactic\t{offsets}\t0\t{encode state.pretty.trimAscii.toString}"
+  | _ => return
 
 -- The executable and manifest are tracked separately. Only Git checkouts pinned
 -- by Lake are immutable here; path dependencies still contribute actual files.

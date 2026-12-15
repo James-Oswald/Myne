@@ -605,7 +605,24 @@ body[data-style=hutter] .lean-code { background: transparent; }
     overflow-wrap: anywhere;
 }
 .lean-tooltip[hidden] { display: none; }
-.lean-tooltip > strong { font-family: system-ui, sans-serif; }
+.lean-tooltip > dl {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 0.25rem 0.8rem;
+    margin: 0;
+}
+.lean-tooltip > dl > dt { font-family: system-ui, sans-serif; font-weight: 650; }
+.lean-tooltip > dl > dd { margin: 0; }
+/* Keep the inferred type in view even for a multi-line application. */
+.lean-expression {
+    max-height: min(8lh, 20vh);
+    overflow: auto;
+}
+.lean-expression:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+@media (max-width: 30rem) {
+    .lean-tooltip > dl { display: block; }
+    .lean-tooltip > dl > dd + dt { margin-top: 0.35rem; }
+}
 .lean-hover-doc {
     margin-top: 0.55rem;
     border-top: 1px solid #91a0b566;

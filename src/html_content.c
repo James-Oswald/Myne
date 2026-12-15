@@ -1260,6 +1260,11 @@ static void code_text(Buf *b, const char *s, size_t start, size_t end,
                 snprintf(range, sizeof(range), " data-lean-range=\"%zu %zu\"", span.start, span.end);
                 add(b, range);
                 if (span.doc) lean_hover_doc_ref(b, hover->file, span.doc, span.binder);
+                if (span.expr) {
+                    add(b, " data-lean-expr=\"");
+                    escape(b, span.expr);
+                    ch(b, '"');
+                }
                 add(b, " data-lean-type=\"");
                 escape(b, span.type);
                 add(b, "\">");

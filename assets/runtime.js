@@ -119,11 +119,20 @@ document.addEventListener('DOMContentLoaded',()=>{
       underline(target);
       tooltip.replaceChildren();
       tooltip.scrollTop=0;
-      const title=document.createElement('strong');
-      title.textContent='Type';
-      const text=document.createElement('div');
-      text.textContent=target.dataset.leanType.trim();
-      tooltip.append(title,text);
+      const signature=document.createElement('dl');
+      const field=(label,value)=>{
+        const title=document.createElement('dt');
+        title.textContent=label;
+        const text=document.createElement('dd');
+        text.textContent=value.trim();
+        signature.append(title,text);
+        return text;
+      };
+      if(target.dataset.leanExpr){
+        field('Expression',target.dataset.leanExpr).className='lean-expression';
+      }
+      field('Type',target.dataset.leanType);
+      tooltip.append(signature);
       const template=target.dataset.leanDoc&&document.getElementById(target.dataset.leanDoc);
       if(template?.content){
         const doc=document.createElement('div');
@@ -182,12 +191,21 @@ document.addEventListener('DOMContentLoaded',()=>{
         if(tooltip.contains(event.target))active.focus({preventScroll:true});
         hide();
       }else if(event.key==='Tab'){
-        const link=tooltip.querySelector('a');
-        if(link&&!event.shiftKey&&event.target===active){
+        // A long expression scrolls independently so its type stays visible.
+        const expression=tooltip.querySelector('.lean-expression');
+        const scrollable=expression&&expression.scrollHeight>expression.clientHeight;
+        const links=tooltip.querySelectorAll('a[href]');
+        const first=scrollable?expression:links[0];
+        const last=links.length?links[links.length-1]:expression;
+        if(first&&!event.shiftKey&&event.target===active){
           event.preventDefault();
-          link.focus();
-        }else if(link&&event.shiftKey&&event.target===link){
+          if(scrollable)expression.tabIndex=0;
+          first.focus();
+        }else if(first&&event.shiftKey&&event.target===first){
           event.preventDefault();
+          active.focus({preventScroll:true});
+        }else if(event.target===last&&!event.shiftKey){
+          // Continue in source order after leaving the tooltip.
           active.focus({preventScroll:true});
         }
       }

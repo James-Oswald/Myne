@@ -24,9 +24,9 @@ lean examples/showcase/Chapters/Logic.lean
 
 The proofs use Lean 4 alone, tested with 4.36.0. In the browser, select the
 arrow after `by` or a tactic to inspect the proof state. Hover over a term
-to see its type and documentation. Omit `--lean-analysis` to preview
-without a Lean installation. Run `make showcase-pdf` with TeX Live and
-`latexmk` to produce `examples/showcase/out/tex/document.pdf`.
+to see the expression, its type and documentation. Omit `--lean-analysis`
+to preview without a Lean installation. Run `make showcase-pdf` with TeX
+Live and `latexmk` to produce `examples/showcase/out/tex/document.pdf`.
 
 ## Notation
 
