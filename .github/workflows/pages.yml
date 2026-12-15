@@ -28,6 +28,13 @@ jobs:
           elan toolchain install leanprover/lean4:v4.36.0
           elan default leanprover/lean4:v4.36.0
       - run: make site CC=cc SHOWCASE_FLAGS=--lean-analysis
+      - name: Check the interactive homepage and downloads
+        run: |
+          cmp examples/conjunction/Conjunction.lean out/site/Conjunction.lean
+          grep -Fq 'data-lean-goal-hints="0 ' out/site/index.html
+          grep -Fq 'data-lean-goal-hints="1 ' out/site/index.html
+          grep -Fq 'id="lean-value-1-' out/site/index.html
+          grep -Fq 'brew install' out/site/docs/downloads.html
       - name: Check the published paper and its links
         run: |
           test -s out/site/tex/document.pdf

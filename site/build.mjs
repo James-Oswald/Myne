@@ -6,6 +6,7 @@ const repo = 'https://github.com/James-Oswald/Myne';
 const out = 'out/site';
 const guides = {
   README: 'Overview',
+  downloads: 'Downloads',
   'getting-started': 'Getting started',
   authoring: 'Writing a document',
   declarations: 'Declarations and tags',
@@ -34,6 +35,8 @@ const markdown = new Marked({
     const file = statSync(resolve('docs', path));
     if (path === '../site/adequacy.png') {
       token.href = '../adequacy.png';
+    } else if (path === '../examples/conjunction/Conjunction.lean') {
+      token.href = '../Conjunction.lean';
     } else if (path.startsWith('../')) {
       token.href = repo + (file.isDirectory() ? '/tree/' : '/blob/') + 'main/' + token.href.slice(3);
     } else {
@@ -53,24 +56,62 @@ const markdown = new Marked({
   },
 });
 
+// Both views use the same highlighted declaration and Lean data. Keep local
+// definition jumps inside the pane where the reader clicked.
+function homepage() {
+  const source = read('examples/conjunction/Conjunction.lean');
+  const html = read('out/conjunction/html/index.html').replaceAll('data-lean-def="index.html#', 'data-lean-def="#');
+  const output = html.match(/<div class="lean-block theorem">[\s\S]*?(?=<\/main>)/)?.[0];
+  const code = output?.match(/<pre class="lean-code"><code>([\s\S]*?)<\/code><\/pre>/)?.[1];
+  const comment = source.match(/^\/--[\s\S]*?-\/\s*/)?.[0];
+  if (!code || !comment || comment + code.replace(/<[^>]+>/g, '') !== source.trimEnd()) {
+    throw new Error('Homepage example must reproduce Conjunction.lean');
+  }
+  const doc = comment.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+    .replace(/^@\w+/gm, '<b>$&</b>');
+  // Goal and tooltip terms resolve their definition links from value
+  // templates. Give the source its own file number, sharing the doc text.
+  const values = output.match(/<template id="lean-value-.*?<\/template>/gs) ?? [];
+  const highlighted = (code + values.join(''))
+    .replaceAll('id="decl-', 'id="source-decl-')
+    .replaceAll('lean-def-0-', 'lean-def-1-')
+    .replaceAll('lean-value-0-', 'lean-value-1-')
+    .replaceAll('-hints="0 ', '-hints="1 ');
+  const hint = code.includes('data-lean-goal-hints')
+    ? 'Hover over <code>h</code> on either side, then over <code>∧</code> in its type. Open the arrow after <code>intro h</code> to see the goal.'
+    : 'The doc comment becomes the statement and proof above the Lean code.';
+  return read('site/home.html')
+    .replace('<!-- source -->', () => `<span class="doc-comment">${doc}</span>${highlighted}`)
+    .replace('<!-- output -->', () => output)
+    .replace('<!-- hint -->', hint);
+}
+
 function writePage(path, title, body, base = '') {
+  const home = path === 'index.html';
+  const downloads = path === 'docs/downloads.html';
   writeFileSync(out + '/' + path, `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${title}</title>
-  <link rel="icon" type="image/svg+xml" href="${base}myne.svg">
+  <link rel="icon" type="image/svg+xml" href="${base}myne.svg">${home ? `
+  <link rel="stylesheet" href="example/style.css">
+  <link rel="stylesheet" href="example/katex/katex.min.css">
+  <script defer src="example/katex/katex.min.js"></script>
+  <script defer src="example/katex/contrib/auto-render.min.js"></script>
+  <script defer src="example/runtime.js"></script>` : ''}
   <link rel="stylesheet" href="${base}style.css">
 </head>
 <body>
   <a class="skip" href="#content">Skip to content</a>
-  <header>
+  <header class="masthead">
     <a class="logo" href="${base}index.html">
       <img src="${base}myne.svg" width="42" height="42" alt="">Myne
     </a>
     <nav aria-label="Main">
-      <a href="${base}docs/index.html"${base ? ' aria-current="true"' : ''}>Docs</a>
+      <a href="${base}docs/index.html"${!home && !downloads ? ' aria-current="true"' : ''}>Docs</a>
+      <a href="${base}docs/downloads.html"${downloads ? ' aria-current="page"' : ''}>Downloads</a>
       <a href="${base}example/index.html">Example</a>
       <a href="${repo}">GitHub ↗</a>
     </nav>
@@ -96,7 +137,8 @@ cpSync('out/showcase/html', out + '/example', {
 });
 // Preserve the example's relative PDF links without publishing TeX intermediates.
 cpSync('out/showcase/tex/document.pdf', out + '/tex/document.pdf');
-writePage('index.html', 'Myne — Mathematical documents in Lean 4', read('site/home.html'));
+cpSync('examples/conjunction/Conjunction.lean', out + '/Conjunction.lean');
+writePage('index.html', 'Myne — Mathematical documents in Lean 4', homepage());
 
 for (const [name, title] of Object.entries(guides)) {
   const nav = Object.entries(guides).map(([key, label]) =>

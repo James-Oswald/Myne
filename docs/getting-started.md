@@ -1,5 +1,8 @@
 # Getting started
 
+For Homebrew and Windows, see [Downloads](downloads.md). If Myne is
+already on your path, use `myne` in place of `./bin/myne` below.
+
 ## Build Myne
 
 Install Git, Make, Python 3.9 or newer and a C99 compiler. From a terminal, run
