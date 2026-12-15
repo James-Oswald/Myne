@@ -60,19 +60,14 @@ function writePage(path, title, body, base = '') {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${title}</title>
+  <link rel="icon" type="image/svg+xml" href="${base}myne.svg">
   <link rel="stylesheet" href="${base}style.css">
 </head>
 <body>
   <a class="skip" href="#content">Skip to content</a>
   <header>
     <a class="logo" href="${base}index.html">
-      <svg viewBox="0 0 32 28" aria-hidden="true">
-        <circle cx="16" cy="3" r="3"/>
-        <circle cx="11.5" cy="10.5" r="3"/><circle cx="20.5" cy="10.5" r="3"/>
-        <circle cx="7" cy="18" r="3"/><circle cx="16" cy="18" r="3"/><circle cx="25" cy="18" r="3"/>
-        <circle cx="2.5" cy="25" r="2.5"/><circle cx="11.5" cy="25" r="2.5"/>
-        <circle cx="20.5" cy="25" r="2.5"/><circle cx="29.5" cy="25" r="2.5"/>
-      </svg>Myne
+      <img src="${base}myne.svg" width="42" height="42" alt="">Myne
     </a>
     <nav aria-label="Main">
       <a href="${base}docs/index.html"${base ? ' aria-current="true"' : ''}>Docs</a>
@@ -92,6 +87,7 @@ function writePage(path, title, body, base = '') {
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out + '/docs', { recursive: true });
 cpSync('site/style.css', out + '/style.css');
+cpSync('site/myne.svg', out + '/myne.svg');
 cpSync('site/adequacy.png', out + '/adequacy.png');
 cpSync('out/showcase/html', out + '/example', {
   recursive: true,
