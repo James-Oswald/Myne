@@ -25,7 +25,7 @@ inputs:
     required: false
     default: 'false'
   lean-hover:
-    description: Show inferred types and tactic goals in the generated HTML.
+    description: Show inferred types, declaration comments and tactic goals in the generated HTML.
     required: false
     default: 'false'
   lean-analysis:

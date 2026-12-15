@@ -41,8 +41,8 @@ Myne uses `lean` for standalone files and `lake env lean` in a Lake project.
 Build imported modules with `lake build` first. Lean commands can execute
 code. These features apply only to the HTML part of a build.
 
-- `--lean-hover` shows inferred types on terms and remaining goals on
-  tactics. Hover or use Tab to focus a term. Escape closes the tooltip.
+- `--lean-hover` shows inferred types, declaration comments and the goals
+  remaining after each tactic.
 - `--elaborated-deps` reads constants from elaborated types and proof terms.
   Imported declarations outside the document do not become nodes.
   Lean errors fail the build. If a name is missing or ambiguous after
@@ -50,6 +50,17 @@ code. These features apply only to the HTML part of a build.
   skipping ambiguous text matches. Other edges still use Lean's results.
 - `--lean-analysis` enables both features with one Lean pass per relevant
   file, just like combining the two individual flags.
+
+Hover over a term or focus it with Tab. The underline marks the expression
+whose type Lean inferred. For example, hovering over `∧` in `P ∧ Q`
+underlines the entire conjunction. Hovering over `P` selects just `P`.
+
+The tooltip shows the declaration's own doc comment when available,
+including comments from imported modules. Myne renders the title, statement,
+math and proof of an [annotated comment](declarations.md). Members of a
+[capture block](declarations.md#capture-blocks) inherit the block description
+unless they have their own `/-- ... -/` comment.
+Press Tab from the focused term to reach a link or Escape to close the tooltip.
 
 To make `--lean-analysis` the default for a project, set both options in
 `myne.toml` as follows.

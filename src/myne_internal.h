@@ -101,6 +101,8 @@ typedef struct {
     char *doc_name, *doc_nl, *doc_formula;
     char *label;
     int file, capture, declaration_kind;
+    char *capture_body;
+    size_t first_line, last_line;
     size_t source_offset;
     HumanReviewStatus statement_review, proof_review;
 } Segment;
@@ -186,8 +188,17 @@ void lean_hover_clear(void);
 void lean_hover_parse_line(char *line, int file);
 void lean_hover_sort(int file);
 size_t lean_hover_start(int file, size_t start);
+typedef struct {
+    const char *type, *goals;
+    size_t start, end, doc;
+} HoverSpan;
 size_t lean_hover_pick(int file, size_t block_end, size_t pos, size_t limit,
-                       size_t *first, const char **type, const char **goals);
+                       size_t *first, HoverSpan *span);
+void lean_hover_doc_ref(Buf *b, int file, size_t doc);
+void lean_hover_render_docs(void);
+int lean_doc_hover(Buf *name, Buf *body, const char *text);
+void hover_doc_html(Buf *b, const char *text);
+void formatted_hover_html(Buf *b, const char *title, const char *body);
 int copy_file(const char *src, const char *dst);
 void dependency_collect(void);
 char *lean_next_name(const char *source, size_t n, size_t *cursor);

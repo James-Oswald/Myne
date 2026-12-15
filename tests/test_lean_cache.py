@@ -99,6 +99,25 @@ class LeanCacheTests(unittest.TestCase):
         if os.name != "nt":
             self.assertEqual(launches.read_text().splitlines(), ["run", "run"])
 
+    def test_imported_hover_docs_and_capture_body_on_cache_hit(self):
+        (self.root / "Shared.lean").write_text(
+            "/-!\n@name Arithmetic\n@capture block\n@nl Shared numbers.\n@formula 1 + 1 = 2\n-/\n"
+            "/-- An imported comment. -/\ndef described := 1\n"
+            "def grouped := 2\n--myne:end\n"
+        )
+        subprocess.run(["lake", "build", "Shared"], cwd=self.root, check=True, capture_output=True)
+        self.source("A", imports="import Shared\n", value="described + grouped")
+        (self.root / "doc.tex").write_text(
+            "\\section{Uses}\n\\input{A.lean}\n\\section{Source}\n\\input{Shared.lean}\n"
+        )
+        self.analysis()
+        self.assertIn("reused Lean analysis for 2/2 files", self.analysis())
+        html = self.root / "out/html"
+        uses = (html / "section-001.html").read_text()
+        self.assertIn("An imported comment.", uses)
+        self.assertIn('<strong class=lean-doc-title>Arithmetic</strong>Shared numbers.', uses)
+        self.assertIn('<div class=math>$$1 + 1 = 2$$</div>', uses)
+
     def test_import_rebuild_invalidates_only_its_consumer(self):
         self.source("A", imports="import Shared\n", value="sharedValue")
         def build_shared(value):

@@ -1,4 +1,5 @@
 document.addEventListener('DOMContentLoaded',()=>{
+  const mathOptions={delimiters:[{left:'$$',right:'$$',display:true},{left:'\\[',right:'\\]',display:true},{left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false}],throwOnError:false};
   if(document.querySelector('.lean-hint')){
     const tooltip=document.createElement('div');
     tooltip.id='myne-lean-tooltip';
@@ -8,7 +9,40 @@ document.addEventListener('DOMContentLoaded',()=>{
     document.body.append(tooltip);
     let active=null, hideTimer=0;
     const hint=element=>element instanceof Element?element.closest('.lean-hint'):null;
+    // One Lean term may be split into several spans by more specific operands.
+    // Its byte range is comparable directly, even for Unicode or CRLF source.
+    let underlined=[];
+    const clearUnderline=()=>{
+      window.CSS?.highlights?.delete('myne-term');
+      for(const el of underlined)el.classList.remove('lean-active');
+      underlined=[];
+    };
+    const underline=target=>{
+      clearUnderline();
+      const [start,end]=target.dataset.leanRange.split(' ').map(Number);
+      const inside=el=>{
+        if(!el?.dataset.leanRange)return false;
+        const [a,b]=el.dataset.leanRange.split(' ').map(Number);
+        return start<=a&&b<=end;
+      };
+      let first=target, last=target;
+      while(inside(first.previousElementSibling))first=first.previousElementSibling;
+      while(inside(last.nextElementSibling))last=last.nextElementSibling;
+      if(window.CSS?.highlights&&window.Highlight){
+        const range=document.createRange();
+        range.setStartBefore(first);
+        range.setEndAfter(last);
+        CSS.highlights.set('myne-term',new Highlight(range));
+      }else{
+        for(let el=first;el;el=el.nextElementSibling){
+          underlined.push(el);
+          el.classList.add('lean-active');
+          if(el===last)break;
+        }
+      }
+    };
     const hide=()=>{
+      clearUnderline();
       clearTimeout(hideTimer);
       if(active)active.removeAttribute('aria-describedby');
       active=null;
@@ -32,7 +66,9 @@ document.addEventListener('DOMContentLoaded',()=>{
       if(active===target)return;
       if(active)active.removeAttribute('aria-describedby');
       active=target;
+      underline(target);
       tooltip.replaceChildren();
+      tooltip.scrollTop=0;
       for(const [label,value] of [['Type',target.dataset.leanType],['Goals after tactic',target.dataset.leanGoals]]){
         if(!value)continue;
         const title=document.createElement('strong');
@@ -40,6 +76,14 @@ document.addEventListener('DOMContentLoaded',()=>{
         const text=document.createElement('div');
         text.textContent=value.trim();
         tooltip.append(title,text);
+      }
+      const template=target.dataset.leanDoc&&document.getElementById(target.dataset.leanDoc);
+      if(template?.content){
+        const doc=document.createElement('div');
+        doc.className='lean-hover-doc';
+        doc.append(template.content.cloneNode(true));
+        tooltip.append(doc);
+        if(window.renderMathInElement&&!doc.querySelector('.lean-plain-doc'))renderMathInElement(doc,mathOptions);
       }
       target.setAttribute('aria-describedby',tooltip.id);
       tooltip.hidden=false;
@@ -56,11 +100,30 @@ document.addEventListener('DOMContentLoaded',()=>{
     });
     tooltip.addEventListener('pointerenter',()=>clearTimeout(hideTimer));
     tooltip.addEventListener('pointerleave',()=>{
-      if(active!==document.activeElement)hideSoon();
+      if(active!==document.activeElement&&!tooltip.contains(document.activeElement))hideSoon();
     });
     document.addEventListener('focusin',event=>{const target=hint(event.target);if(target)show(target);});
-    document.addEventListener('focusout',event=>{if(hint(event.target)===active)hide();});
-    document.addEventListener('keydown',event=>{if(event.key==='Escape'&&active)hide();});
+    document.addEventListener('focusout',event=>{
+      if(!active||tooltip.contains(event.relatedTarget)||event.relatedTarget===active)return;
+      if(event.target===active||tooltip.contains(event.target))hide();
+    });
+    document.addEventListener('keydown',event=>{
+      if(!active)return;
+      if(event.key==='Escape'){
+        if(tooltip.contains(event.target))active.focus({preventScroll:true});
+        hide();
+      }else if(event.key==='Tab'){
+        const link=tooltip.querySelector('a');
+        if(link&&!event.shiftKey&&event.target===active){
+          event.preventDefault();
+          link.focus();
+        }else if(link&&event.shiftKey&&event.target===link){
+          event.preventDefault();
+          active.focus({preventScroll:true});
+        }
+      }
+    });
+    tooltip.addEventListener('click',event=>{if(event.target.closest('a'))hide();});
     document.addEventListener('scroll',place,true);
     window.addEventListener('resize',place);
   }
@@ -82,7 +145,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       try{localStorage.setItem('myne-hide-lean',String(next))}catch(_){}
     });
   }
-  if(window.renderMathInElement)renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'\\[',right:'\\]',display:true},{left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false}],throwOnError:false});
+  if(window.renderMathInElement)renderMathInElement(document.body,mathOptions);
   const referenceNotes=[...document.querySelectorAll('.reference-sidenote')];
   if(referenceNotes.length){
     const mobileNotes=new Map([...document.querySelectorAll('.mobile-notes .reference-note')]

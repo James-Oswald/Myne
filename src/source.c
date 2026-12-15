@@ -214,7 +214,12 @@ static LeanDoc lean_doc_parse(const char *s, size_t n, const char *rel) {
         size_t tag_len = 0, value_start = 0;
         if (lean_doc_tag(s + i, end - i, &tag, &tag_len, &value_start)) {
             doc.annotated = 1;
-            if (is_review_tag(tag, tag_len)) {
+            /* Metadata from imported hover comments does not apply to this document. */
+            if (!rel && (is_review_tag(tag, tag_len) ||
+                         (tag_len == 4 && !memcmp(tag, "type", 4)) ||
+                         (tag_len == 5 && !memcmp(tag, "label", 5)))) {
+                field = NULL;
+            } else if (is_review_tag(tag, tag_len)) {
                 int statement = tag_len == 15;
                 lean_doc_review_status(statement ? &doc.statement_review : &doc.proof_review,
                                        statement ? "statementReview" : "proofReview",
@@ -245,7 +250,7 @@ static LeanDoc lean_doc_parse(const char *s, size_t n, const char *rel) {
                 field = NULL;
             } else if (tag_len == 4 || (tag_len == 5 && !memcmp(tag, "label", 5))) {
                 field = tag_len == 4 ? &doc.name : &doc.label;
-                if (field->n) {
+                if (rel && field->n) {
                     die("duplicate @%.*s annotation", (int)tag_len, tag);
                 }
                 lean_doc_append(field, s + i + value_start, end - i - value_start);
@@ -326,6 +331,15 @@ static void lean_doc_body(Buf *b, LeanDoc *doc, int for_tex) {
 }
 
 
+int lean_doc_hover(Buf *name, Buf *body, const char *text) {
+    LeanDoc doc = lean_doc_parse(text, strlen(text), NULL);
+    if (doc.name.n) addn(name, doc.name.s, lean_doc_trimmed_len(&doc.name));
+    if (doc.annotated) lean_doc_body(body, &doc, 0);
+    int formatted = doc.annotated;
+    lean_doc_free(&doc);
+    return formatted;
+}
+
 /* Parse a standalone appendix marker and return its line's end. */
 static int appendix_directive(const char *s, size_t n, size_t i, size_t *next, char **name) {
     if (i && s[i - 1] != '\n') {
@@ -394,6 +408,7 @@ static void segment(int kind, const char *s, size_t n) {
     target[*count].file = -1;
     target[*count].source_offset = 0;
     target[*count].capture = 0;
+    target[*count].capture_body = NULL;
     target[*count].declaration_kind = LEAN_CODE;
     target[*count].statement_review = REVIEW_NOT_RECORDED;
     target[*count].proof_review = REVIEW_NOT_RECORDED;
@@ -601,6 +616,7 @@ void flatten(int id, int depth) {
         return;
     }
     int top_heading_seen = 0;
+    size_t line = 1, line_cursor = 0;
     for (size_t i = 0; i < n;) {
         size_t next = 0;
         char *appendix_name = NULL;
@@ -676,6 +692,13 @@ void flatten(int id, int depth) {
                 Segment *box = appendix_capture ? &appendix_segs[nappendix_segs - 1]
                                                  : &segs[nsegs - 1];
                 box->capture = capture != NULL;
+                if (capture && lean_hover_enabled) {
+                    box->file = id;
+                    while (line_cursor < begin) line += s[line_cursor++] == '\n';
+                    box->first_line = line;
+                    while (line_cursor < code_end) line += s[line_cursor++] == '\n';
+                    box->last_line = line;
+                }
                 box->statement_review = doc.statement_review;
                 box->proof_review = doc.proof_review;
                 if (doc.label.n) {
@@ -689,7 +712,8 @@ void flatten(int id, int depth) {
                     addn(&body, s + start, j - start);
                 }
                 expand_text(f->rel, body.s ? body.s : "", body.n, depth);
-                free(body.s);
+                if (capture && lean_hover_enabled) box->capture_body = body.s;
+                else free(body.s);
                 segment(SEG_CODE, s + begin, code_end - begin);
                 Segment *code = appendix_capture ? &appendix_segs[nappendix_segs - 1]
                                                  : &segs[nsegs - 1];

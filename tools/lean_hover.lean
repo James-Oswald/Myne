@@ -6,7 +6,45 @@ open Lean Elab
 private def encode (s : String) : String :=
   s.replace "\\" "\\\\" |>.replace "\n" "\\n" |>.replace "\r" "\\r" |>.replace "\t" "\\t"
 
-private def writeInfo (out : IO.FS.Handle) (ctx : ContextInfo) (info : Info) : IO Unit := do
+-- Emit each constant's documentation once per file. An undocumented constant
+-- can still belong to a captured group in another chapter of the document.
+private structure HoverDocs where
+  ids : NameMap Nat := {}
+  count : Nat := 0
+
+private def docId (out : IO.FS.Handle) (env : Environment) (docs : IO.Ref HoverDocs)
+    (name : Name) : IO Nat := do
+  if let some id := (← docs.get).ids.find? name then return id
+  let mut id := 0
+  -- Request the comment itself, without the editor's generated spelling guide.
+  let doc := (← findSimpleDocString? env name).getD "" |>.trimAscii
+  if !doc.isEmpty then
+    id := (← docs.get).count + 1
+    out.putStrLn s!"MYNE_HOVER\tdoc\t0\t{encode doc.toString}"
+  else if let some ranges := declRangeExt.find? env name <|>
+      declRangeExt.find? (level := .server) env name then
+    let mod := match env.getModuleIdxFor? name with
+      | some idx => env.header.moduleNames[idx]!
+      | none => env.mainModule
+    id := (← docs.get).count + 1
+    out.putStrLn s!"MYNE_HOVER\tdoc\t{ranges.selectionRange.pos.line}\t{encode mod.toString}"
+  docs.modify fun d => { ids := d.ids.insert name id, count := max id d.count }
+  return id
+
+-- Notation elaborates to an application. Recursive references still appear
+-- as auxiliary locals in the info tree, even after the definition is complete.
+private def termName? (ctx : ContextInfo) (ti : TermInfo) : Option Name := do
+  let fn := ti.expr.consumeMData.getAppFn
+  if let .fvar id := fn then
+    let localDecl ← ti.lctx.find? id
+    guard localDecl.isAuxDecl
+    if let some parent := ctx.parentDecl? then
+      if localDecl.userName.isSuffixOf parent then return parent
+    return ctx.currNamespace ++ localDecl.userName
+  fn.constName?
+
+private def writeInfo (out : IO.FS.Handle) (env : Environment) (docs : IO.Ref HoverDocs)
+    (ctx : ContextInfo) (info : Info) : IO Unit := do
   let some range := info.range? | return
   if range.start >= range.stop || info.stx.isOfKind nullKind then return
   let data ← try
@@ -15,16 +53,19 @@ private def writeInfo (out : IO.FS.Handle) (ctx : ContextInfo) (info : Info) : I
       if ti.expr.isSyntheticSorry then pure none else
       let type ← ti.runMetaM ctx do
         Meta.ppExpr (← instantiateMVars (← Meta.inferType ti.expr))
-      pure (some ("term", type.pretty))
+      pure (some ("term", type.pretty, termName? ctx ti))
     | .ofTacticInfo ti =>
       if ti.elaborator == `Lean.Elab.Tactic.evalWithAnnotateState then pure none else
       let goals ← ({ ctx with mctx := ti.mctxAfter } : ContextInfo).ppGoals ti.goalsAfter
-      pure (some ("tactic", goals.pretty))
+      pure (some ("tactic", goals.pretty, none))
     | _ => pure none
     catch _ => pure none -- Some backtracked terms no longer have enough context for printing.
-  if let some (kind, contents) := data then
+  if let some (kind, contents, name?) := data then
     if contents.utf8ByteSize <= 8192 then
-      out.putStrLn s!"MYNE_HOVER\t{kind}\t{range.start.byteIdx}\t{range.stop.byteIdx}\t{encode contents}"
+      let id ← match name? with
+        | some name => docId out env docs name
+        | none => pure 0
+      out.putStrLn s!"MYNE_HOVER\t{kind}\t{range.start.byteIdx}\t{range.stop.byteIdx}\t{id}\t{encode contents}"
 
 -- The executable and manifest are tracked separately. Only Git checkouts pinned
 -- by Lake are immutable here; path dependencies still contribute actual files.
@@ -79,7 +120,7 @@ private def analyze (dir : System.FilePath) (mode : String) (cacheInputs : Bool)
   let original ← IO.FS.readFile (dir / "original")
   let input ← IO.FS.readFile (dir / "snapshot")
   let inputCtx := Parser.mkInputContext input original
-  let opts := Elab.async.set {} false
+  let opts := Elab.inServer.set (Elab.async.set {} false) (mode != "deps")
   let (header, parserState, messages) ← Parser.parseHeader inputCtx
   let mainModule ← moduleNameOfFileName original none
   let (env, messages) ← loadHeader header opts messages inputCtx mainModule cacheInputs last
@@ -113,8 +154,11 @@ private def analyze (dir : System.FilePath) (mode : String) (cacheInputs : Bool)
       if let some src ← srcPath.findModuleWithExt "lean" mod then
         out.putStrLn s!"MYNE_INPUT\t{cwd / src}"
   if mode != "deps" then
+    let docs ← IO.mkRef ({} : HoverDocs)
+    out.putStrLn s!"MYNE_HOVER\tmodule\t{encode mainModule.toString}"
     for tree in state.commandState.infoState.trees do
-      tree.visitM' (m := IO) (postNode := fun ctx info _ => writeInfo out ctx info)
+      tree.visitM' (m := IO) (postNode := fun ctx info _ =>
+        writeInfo out state.commandState.env docs ctx info)
   if mode != "hover" then
     let env := state.commandState.env
     -- map₂ contains this module's declarations; map₁ contains its imports.

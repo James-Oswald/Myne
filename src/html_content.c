@@ -862,7 +862,7 @@ static void list_html(Buf *b, const char *s, size_t n, int kind, int depth) {
 }
 
 /* Interpret the supported inline TeX commands and math delimiters. */
-static void inline_html(Buf *b, const char *s, size_t n, int depth) {
+static void render_inline(Buf *b, const char *s, size_t n, int depth, int hover) {
     if (depth > 16) {
         return;
     }
@@ -928,7 +928,19 @@ static void inline_html(Buf *b, const char *s, size_t n, int depth) {
                 }
             }
             int has = arg_at(s, n, &p, &arg);
-            if (has && !strcmp(cmd, "label")) {
+            /* A preview must never register labels, notes, or new page content. */
+            if (hover && has && !strcmp(cmd, "footnote")) {
+                add(b, " (");
+                render_inline(b, arg, strlen(arg), depth + 1, hover);
+                ch(b, ')');
+            } else if (hover && has && (!strcmp(cmd, "cite") || !strcmp(cmd, "citet"))) {
+                ch(b, '[');
+                escape(b, arg);
+                ch(b, ']');
+            } else if (hover && has && (!strcmp(cmd, "label") || !strcmp(cmd, "bibliography") ||
+                                        !strcmp(cmd, "includegraphics") || !strcmp(cmd, "begin"))) {
+                /* Omit document-level commands in tooltip fragments. */
+            } else if (has && !strcmp(cmd, "label")) {
                 if (current_ref_target >= 0) {
                     add_ref_label(trim(arg), current_ref_target, 0);
                 } else {
@@ -938,7 +950,7 @@ static void inline_html(Buf *b, const char *s, size_t n, int depth) {
                 ref_placeholder(b, trim(arg), !strcmp(cmd, "cref"), 1);
             } else if (has && (!strcmp(cmd, "textit") || !strcmp(cmd, "textbf"))) {
                 add(b, !strcmp(cmd, "textit") ? "<em>" : "<strong>");
-                inline_html(b, arg, strlen(arg), depth + 1);
+                render_inline(b, arg, strlen(arg), depth + 1, hover);
                 add(b, !strcmp(cmd, "textit") ? "</em>" : "</strong>");
             } else if (has && (!strcmp(cmd, "cite") || !strcmp(cmd, "citet"))) {
                 cite_group_html(b, arg, !strcmp(cmd, "citet"));
@@ -1034,6 +1046,10 @@ static void inline_html(Buf *b, const char *s, size_t n, int depth) {
         escape_n(b, s + i, 1);
         i++;
     }
+}
+
+static void inline_html(Buf *b, const char *s, size_t n, int depth) {
+    render_inline(b, s, n, depth, 0);
 }
 
 int structural(const char *name) {
@@ -1224,37 +1240,42 @@ typedef struct {
 static void code_text(Buf *b, const char *s, size_t start, size_t end,
                       const char *syntax_class, CodeHover *hover) {
     for (size_t i = start; i < end;) {
-        const char *type = NULL, *goals = NULL;
+        HoverSpan span = {0};
         size_t next = end;
         if (hover->file >= 0) {
             next = lean_hover_pick(hover->file, hover->end, hover->origin + i,
-                                   hover->origin + end, &hover->first, &type, &goals)
+                                   hover->origin + end, &hover->first, &span)
                        - hover->origin;
-            if ((type || goals) && (type != hover->type || goals != hover->goals ||
-                                    s[i] == '\n' || s[i] == '\r')) {
+            if ((span.type || span.goals) &&
+                (span.type != hover->type || span.goals != hover->goals ||
+                 s[i] == '\n' || s[i] == '\r')) {
                 size_t p = i;
                 while (p < next && isspace((unsigned char)s[p])) p++;
-                if (p == next) type = goals = NULL;
+                if (p == next) span.type = span.goals = NULL;
             }
         }
-        if (type != hover->type || goals != hover->goals) {
+        if (span.type != hover->type || span.goals != hover->goals) {
             if (hover->type || hover->goals) add(b, "</span>");
-            if (type || goals) {
+            if (span.type || span.goals) {
                 add(b, "<span class=lean-hint tabindex=\"0\"");
-                if (type) {
+                char range[88];
+                snprintf(range, sizeof(range), " data-lean-range=\"%zu %zu\"", span.start, span.end);
+                add(b, range);
+                if (span.doc) lean_hover_doc_ref(b, hover->file, span.doc);
+                if (span.type) {
                     add(b, " data-lean-type=\"");
-                    escape(b, type);
+                    escape(b, span.type);
                     ch(b, '"');
                 }
-                if (goals) {
+                if (span.goals) {
                     add(b, " data-lean-goals=\"");
-                    escape(b, goals);
+                    escape(b, span.goals);
                     ch(b, '"');
                 }
                 ch(b, '>');
             }
-            hover->type = type;
-            hover->goals = goals;
+            hover->type = span.type;
+            hover->goals = span.goals;
         }
         if (syntax_class) {
             add(b, "<span class=");
@@ -1432,6 +1453,47 @@ static char *replace_map(const char *s) {
     return current;
 }
 
+void formatted_hover_html(Buf *b, const char *title, const char *body) {
+    if (title && *title) {
+        add(b, "<strong class=lean-doc-title>");
+        escape_latex_refs(b, title, 1);
+        add(b, "</strong>");
+    }
+    if (body && *body) {
+        char *mapped = replace_map(body);
+        render_inline(b, mapped, strlen(mapped), 0, 1);
+        free(mapped);
+    }
+}
+
+void hover_doc_html(Buf *b, const char *text) {
+    Buf title = {0}, body = {0};
+    if (!lean_doc_hover(&title, &body, text)) {
+        add(b, "<div class=lean-plain-doc>");
+        /* Ordinary Lean comments frequently mark inline terms with backticks. */
+        while (*text) {
+            const char *start = strchr(text, '`');
+            if (!start) { escape(b, text); break; }
+            escape_n(b, text, start - text);
+            const char *end = start + 1 + strcspn(start + 1, "`\n");
+            if (*end == '`' && end > start + 1 && end[1] != '`') {
+                add(b, "<code>");
+                escape_n(b, start + 1, end - start - 1);
+                add(b, "</code>");
+                text = end + 1;
+            } else {
+                text = start + strspn(start, "`");
+                addn(b, start, text - start);
+            }
+        }
+        add(b, "</div>");
+    } else {
+        formatted_hover_html(b, title.s, body.s);
+    }
+    free(title.s);
+    free(body.s);
+}
+
 static void human_review_badge(Buf *b, int statement, HumanReviewStatus status) {
     const char *values[] = {"not-recorded", "pending", "reviewed", "changes-requested"};
     const char *labels[] = {"Not recorded", "Pending", "Reviewed", "Changes requested"};
@@ -1508,6 +1570,16 @@ int render_html_document(void) {
                          target + 1);
                 add(&pages[current].body, anchor);
             }
+            int default_title = strlen(title) == kind_len && !strncasecmp(title, kind, kind_len);
+            if (lean_hover_enabled && segs[i].capture) {
+                Buf caption = {0};
+                add(&caption, default_title ? heading : title);
+                if (default_title && number.n) {
+                    ch(&caption, ' ');
+                    add(&caption, number.s);
+                }
+                segs[i].doc_name = caption.s;
+            }
             add(&pages[current].body, "<div class=\"lean-block ");
             addn(&pages[current].body, kind, kind_len);
             add(&pages[current].body, "\"><header>");
@@ -1517,8 +1589,6 @@ int render_html_document(void) {
                 ch(&pages[current].body, ' ');
                 escape(&pages[current].body, number.s);
                 add(&pages[current].body, "</span>");
-                int default_title = strlen(title) == kind_len &&
-                                    !strncasecmp(title, kind, kind_len);
                 if (!default_title) {
                     add(&pages[current].body, "<span class=statement-title> — ");
                     escape_latex_refs(&pages[current].body, title, 1);
@@ -1595,6 +1665,7 @@ int render_html_document(void) {
         add(&pages[0].byline, "</p>");
         current = previous_page;
     }
+    if (lean_hover_enabled) lean_hover_render_docs();
     append_references();
     for (int i = 0; i < npages; i++) {
         resolve_ref_buffer(&pages[i].body);

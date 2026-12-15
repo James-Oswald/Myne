@@ -533,7 +533,8 @@ body[data-style=hutter] .lean-code { background: transparent; }
     font-weight: 500;
 }
 
-.lean-hint:hover { text-decoration: underline dotted; text-underline-offset: 0.16em; }
+::highlight(myne-term) { text-decoration: underline dotted; }
+.lean-active { text-decoration: underline dotted; text-underline-offset: 0.16em; }
 .lean-hint:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .lean-tooltip {
     position: fixed;
@@ -552,7 +553,19 @@ body[data-style=hutter] .lean-code { background: transparent; }
     overflow-wrap: anywhere;
 }
 .lean-tooltip[hidden] { display: none; }
-.lean-tooltip strong:not(:first-child) { display: block; margin-top: 0.5rem; }
+.lean-tooltip > strong { font-family: system-ui, sans-serif; }
+.lean-tooltip > strong:not(:first-child) { display: block; margin-top: 0.5rem; }
+.lean-hover-doc {
+    margin-top: 0.55rem;
+    border-top: 1px solid #91a0b566;
+    padding-top: 0.55rem;
+    font: 0.95rem/1.5 Georgia, serif;
+    white-space: normal;
+}
+.lean-doc-title { display: block; margin-bottom: 0.25rem; }
+.lean-plain-doc { white-space: pre-wrap; }
+.lean-plain-doc code { font: 0.88em ui-monospace, monospace; }
+.lean-hover-doc .katex-display { margin: 0.5em 0; overflow-x: auto; padding-block: 0.15em; }
 :root[data-theme=dark] .lean-tooltip {
     border-color: #526478;
     background: #202832;

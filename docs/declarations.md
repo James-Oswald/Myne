@@ -64,8 +64,10 @@ imports `cleveref` when `\cref` is used.
 Use a `/-! ... -/` module comment to describe several declarations together.
 End the group with `--myne:end` on its own line. Myne renders one HTML box and
 infers its kind from the first declaration unless you set `@type`. Each
-declaration can keep its own Lean `/-- ... -/` doc comment. These comments
-appear only in the code view. TeX shows the group description once and omits
+member inherits the group's formatted description in
+[Lean hovers](analysis.md#choose-the-analysis-mode). A local `/-- ... -/`
+comment replaces that description for just that member. The comment also
+appears in the code view. TeX shows the group description once and omits
 the code.
 
 With `@capture block`, the group extends to the next standalone `--myne:end`,

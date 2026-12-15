@@ -124,11 +124,75 @@ class MyneTests(unittest.TestCase):
                                 for attrs, text in document.hints))
             self.assertTrue(any(text.strip() == "exact" and attrs.get("data-lean-goals") == "no goals"
                                 for attrs, text in document.hints))
+            raw = (base / "Main.lean").read_bytes()
+            conjunctions = []
+            for attrs, text in document.hints:
+                if text.strip() == "∧":
+                    start, end = map(int, attrs["data-lean-range"].split())
+                    conjunctions.append(raw[start:end].decode())
+            self.assertEqual(conjunctions, ["α ∧ α", "True ∧ True"])
 
             config.write_text('root = "Main.lean"\n[web]\nleanHover = true\n')
             configured = run(cwd=base)
             self.assertEqual(configured.returncode, 0, configured.stderr)
             self.assertIn("data-lean-goals", page.read_text(encoding="utf-8"))
+
+    @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
+    def test_lean_hover_capture_defaults_and_local_overrides(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base / "myne.toml").write_text('root = "Main.lean"\n')
+            (base / "Main.lean").write_text(
+                "/-!\n@capture block\n@name First group\n"
+                "@nl Shared description with $n$.\n@formula n = 2\n"
+                "@proof By calculation.\n-/\n"
+                "namespace First\n"
+                "/-- A <safe> & ordinary comment. Use `x < y`. -/\ndef plain := 1\n"
+                "/--\n@name A sum\n@nl Add $1$ to the argument.\n"
+                "@formula f(n) = n + 1\n@proof By definition.\n-/\n"
+                "def plus (n : Nat) := n + 1\n"
+                "def member := 2\ndef other := member\nend First\n--myne:end\n"
+                "/-!\n@name Second group\nA different description.\n-/\n"
+                "namespace Second\ndef member := 3\nend Second\n--myne:end\n"
+                "def outside := 4\n"
+                "/-- Test uses. -/\n"
+                "def useAll (member : Nat) := (First.plain, First.plus 3, First.member,\n"
+                "  Second.member, First.other, member, outside)\n"
+            )
+            result = run("--lean-hover", cwd=base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            html = (base / "out/html/index.html").read_text()
+            docs = dict(re.findall(r'<template id="([^"]+)">(.*?)</template>', html, re.S))
+            uses = html.split("useAll</span>")[-1].split("</code>")[0]
+
+            def doc_for(name):
+                hit = re.search(r'<span class=lean-hint ([^>]*)>' + re.escape(name) + r'</span>', uses)
+                self.assertIsNotNone(hit, name)
+                key = re.search(r'data-lean-doc="([^"]+)"', hit[1])
+                return docs[key[1]] if key else None
+
+            self.assertIn('A &lt;safe&gt; &amp; ordinary comment.', doc_for("First.plain"))
+            self.assertIn('<code>x &lt; y</code>', doc_for("First.plain"))
+            plus = doc_for("First.plus")
+            self.assertIn('<strong class=lean-doc-title>A sum</strong>', plus)
+            self.assertIn('<span class=math>$1$</span>', plus)
+            self.assertIn('<div class=math>$$f(n) = n + 1$$</div>', plus)
+            self.assertIn('<em>Proof.</em> By definition.', plus)
+            self.assertNotIn("@", plus)
+            for name in ("First.plain", "First.plus"):
+                self.assertNotIn("Shared description", doc_for(name))
+                self.assertNotIn("First group", doc_for(name))
+            shared = doc_for("First.member")
+            self.assertIn('<strong class=lean-doc-title>First group</strong>', shared)
+            self.assertIn('Shared description with <span class=math>$n$</span>', shared)
+            self.assertIn('<div class=math>$$n = 2$$</div>', shared)
+            self.assertIn('<em>Proof.</em> By calculation.', shared)
+            self.assertEqual(doc_for("First.other"), shared)
+            self.assertEqual(list(docs.values()).count(shared), 1)
+            self.assertIn("A different description.", doc_for("Second.member"))
+            self.assertIsNone(doc_for("outside"))
+            self.assertIsNone(doc_for("member"))
+            self.assertNotIn('Described in <a', html)
 
     def test_tex_bibliography_failure_reports_line_and_refreshes_html(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
