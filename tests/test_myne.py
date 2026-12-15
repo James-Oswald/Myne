@@ -999,6 +999,7 @@ assert.deepStrictEqual(mobileHidden(), [false,true,true,true,false]);
             self.assertNotIn("--myne:end", html)
             self.assertNotIn("@capture", html)
             self.assertIn(r"\mathrm{RAA}", html)
+            self.assertIn(r"\varnothing \vdash", html)
 
             tex = (out / "tex/Chapters/Logic.tex").read_text()
             self.assertEqual(tex.count("$$"), 2 * len(names))
@@ -1006,6 +1007,7 @@ assert.deepStrictEqual(mobileHidden(), [false,true,true,true,false]);
                 self.assertIn(r"\label{" + name + "}", tex)
             self.assertIn(r"\begin{theorem}[Strong completeness]", tex)
             self.assertIn(r"\begin{corollary}[Peirce's law]", tex)
+            self.assertIn(r"\varnothing \vdash", tex)
             self.assertNotIn("theorem completeness", tex)
             document = (out / "tex/document.tex").read_text()
             self.assertIn(r"\bibliography{references}", document)
@@ -1019,6 +1021,12 @@ assert.deepStrictEqual(mobileHidden(), [false,true,true,true,false]);
 open Propositional
 example (Γ : Context) (A : Formula) :
     Derives Γ A ↔ Entails Γ A := adequacy
+example (A B : Formula) : ∅ ⊢ ((A ⟶ B) ⟶ A) ⟶ A := peirce
+example (A : Formula) : A ∉ (∅ : Context) := id
+example (Γ Δ : Context) (A : Formula) (h : Γ ⊆ Δ) (a : A ∈ Γ) :
+    Δ ⊢ A := Derives.hyp (h a)
+example (Γ : Context) (A : Formula) (h : Γ ⊬ A) :
+    ∃ v, v ⊨ Γ ∧ v ⊭ A := countermodel h
 #print axioms Propositional.adequacy
 #print axioms Propositional.peirce
 """

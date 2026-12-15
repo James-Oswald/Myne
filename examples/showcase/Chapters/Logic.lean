@@ -25,9 +25,10 @@ inductive Formula where
   | impl : Formula → Formula → Formula
 
 open Formula
-infixr:55 " ⋏ " => Formula.conj
-infixr:53 " ⋎ " => Formula.disj
-infixr:51 " ⟶ " => Formula.impl
+scoped notation "⊥" => Formula.bot
+scoped infixr:55 " ⋏ " => Formula.conj
+scoped infixr:53 " ⋎ " => Formula.disj
+scoped infixr:51 " ⟶ " => Formula.impl
 --myne:end
 
 /--
@@ -35,16 +36,33 @@ infixr:51 " ⟶ " => Formula.impl
 @nl To refute a formula is to derive absurdity from it.
 @formula $$\neg A := A \to \bot$$
 -/
-def neg (A : Formula) : Formula := A ⟶ bot
-prefix:60 "∼" => neg
+def neg (A : Formula) : Formula := A ⟶ ⊥
+scoped prefix:60 "∼" => neg
 
-/--
-@name Context
-@nl A context is any set of formulas. In Lean we use its
-membership predicate, so $A \in \Gamma$ is written $\Gamma(A)$.
-@formula $$\Gamma \in \mathcal P(\mathrm{Form})$$
+/-!
+@capture block
+@name Contexts
+@nl A context is a set of formulas. The empty context contains
+no assumptions. Inclusion means that every assumption in the
+first context also belongs to the second.
+@formula
+$$\begin{aligned}
+\Gamma &\in \mathcal P(\mathrm{Form}) \\
+A &\notin \varnothing \\
+\Gamma \subseteq \Delta &\iff \forall A \in \Gamma,\ A \in \Delta
+\end{aligned}$$
 -/
 abbrev Context := Formula → Prop
+
+scoped instance : Membership Formula Context where
+  mem Γ A := Γ A
+
+scoped instance : EmptyCollection Context where
+  emptyCollection _ := False
+
+scoped instance : HasSubset Context where
+  Subset Γ Δ := ∀ {A}, A ∈ Γ → A ∈ Δ
+--myne:end
 
 /--
 @name Extending a context
@@ -52,8 +70,8 @@ abbrev Context := Formula → Prop
 @formula $$\Gamma,A := \Gamma \cup \{A\}$$
 -/
 def extend (Γ : Context) (A : Formula) : Context :=
-  λ B => B = A ∨ Γ B
-infixl:48 " ▻ " => extend
+  λ B => B = A ∨ B ∈ Γ
+scoped infixl:48 " ▻ " => extend
 
 /--
 @name Valuation
@@ -79,11 +97,11 @@ v \models (A \to B) &\iff (v \models A \Rightarrow v \models B)
 -/
 def Holds (v : Valuation) : Formula → Prop
   | atom i => v i
-  | bot => False
+  | ⊥ => False
   | A ⋏ B => Holds v A ∧ Holds v B
   | A ⋎ B => Holds v A ∨ Holds v B
   | A ⟶ B => Holds v A → Holds v B
-infix:42 " ⊩ " => Holds
+scoped infix:40 " ⊨ " => Holds
 
 /--
 @name Model of a context
@@ -91,7 +109,8 @@ infix:42 " ⊩ " => Holds
 @formula $$v \models \Gamma \iff \forall A \in \Gamma,\ v \models A$$
 -/
 def Models (v : Valuation) (Γ : Context) : Prop :=
-  ∀ {A}, Γ A → v ⊩ A
+  ∀ {A}, A ∈ Γ → v ⊨ A
+scoped infix:40 " ⊨ " => Models
 
 /--
 @name Semantic consequence
@@ -102,8 +121,9 @@ $$\Gamma \models A \iff
 \forall v,\ (v \models \Gamma \Rightarrow v \models A)$$
 -/
 def Entails (Γ : Context) (A : Formula) : Prop :=
-  ∀ v, Models v Γ → v ⊩ A
-infix:40 " ⊨ₚ " => Entails
+  ∀ v, v ⊨ Γ → v ⊨ A
+scoped infix:40 " ⊨ " => Entails
+scoped notation:40 x:41 " ⊭ " y:41 => ¬ (x ⊨ y)
 
 /-!
 ## Natural deduction
@@ -144,8 +164,8 @@ $$\begin{gathered}
 \end{gathered}$$
 -/
 inductive Derives : Context → Formula → Prop where
-  | hyp : Γ A → Derives Γ A
-  | botE : Derives Γ bot → Derives Γ A
+  | hyp : A ∈ Γ → Derives Γ A
+  | botE : Derives Γ ⊥ → Derives Γ A
   | andI : Derives Γ A → Derives Γ B → Derives Γ (A ⋏ B)
   | andL : Derives Γ (A ⋏ B) → Derives Γ A
   | andR : Derives Γ (A ⋏ B) → Derives Γ B
@@ -155,8 +175,9 @@ inductive Derives : Context → Formula → Prop where
       Derives (Γ ▻ A) C → Derives (Γ ▻ B) C → Derives Γ C
   | impI : Derives (Γ ▻ A) B → Derives Γ (A ⟶ B)
   | impE : Derives Γ (A ⟶ B) → Derives Γ A → Derives Γ B
-  | raa : Derives (Γ ▻ ∼A) bot → Derives Γ A
-infix:40 " ⊢ₚ " => Derives
+  | raa : Derives (Γ ▻ ∼A) ⊥ → Derives Γ A
+scoped infix:40 " ⊢ " => Derives
+scoped notation:40 Γ:41 " ⊬ " A:41 => ¬ (Γ ⊢ A)
 
 open Derives
 variable {Γ Δ : Context} {A B : Formula} {v : Valuation}
@@ -176,8 +197,8 @@ $$\frac{
 @proof Apply conjunction elimination twice, then conjunction
 introduction and implication introduction.
 -/
-theorem swapConj : Γ ⊢ₚ (A ⋏ B) ⟶ (B ⋏ A) := by
-  have h : Γ ▻ (A ⋏ B) ⊢ₚ A ⋏ B := hyp (.inl rfl)
+theorem swapConj : Γ ⊢ (A ⋏ B) ⟶ (B ⋏ A) := by
+  have h : Γ ▻ (A ⋏ B) ⊢ A ⋏ B := hyp (.inl rfl)
   exact impI (andI (andR h) (andL h))
 
 /-!
@@ -198,8 +219,8 @@ enlarged context.
   \quad\Longrightarrow\quad v \models (\Gamma,A)$$
 @proof Each assumption is either $A$ itself or a member of $\Gamma$.
 -/
-theorem extendModel (h : Models v Γ) (a : v ⊩ A) :
-    Models v (Γ ▻ A) := by
+theorem extendModel (h : v ⊨ Γ) (a : v ⊨ A) :
+    v ⊨ (Γ ▻ A) := by
   rintro B (rfl | b)
   · exact a
   · exact h b
@@ -220,7 +241,7 @@ a true disjunct selects a branch. For reductio, if $A$ were false,
 the extended context would make $\bot$ true. The other rules
 follow directly from the truth clauses.
 -/
-theorem soundness (d : Γ ⊢ₚ A) : Γ ⊨ₚ A := by
+theorem soundness (d : Γ ⊢ A) : Γ ⊨ A := by
   induction d with
   | hyp h => exact λ _ m => m h
   | botE _ ih => exact λ v m => False.elim (ih v m)
@@ -262,8 +283,8 @@ $$\Gamma \subseteq \Delta,\quad \Gamma \vdash A
 @proof Induct on the derivation. In each premise that opens an
 assumption $B$, use $\Gamma,B \subseteq \Delta,B$.
 -/
-theorem weaken (d : Γ ⊢ₚ A) (h : ∀ {C}, Γ C → Δ C) :
-    Δ ⊢ₚ A := by
+theorem weaken (d : Γ ⊢ A) (h : Γ ⊆ Δ) :
+    Δ ⊢ A := by
   induction d generalizing Δ with
   | hyp a => exact hyp (h a)
   | botE _ ih => exact botE (ih h)
@@ -285,7 +306,7 @@ theorem weaken (d : Γ ⊢ₚ A) (h : ∀ {C}, Γ C → Δ C) :
 @formula $$\Gamma \vdash A \quad\Longrightarrow\quad \Gamma,B \vdash A$$
 @proof Apply weakening to the inclusion $\Gamma \subseteq \Gamma,B$.
 -/
-theorem liftProof (d : Γ ⊢ₚ A) : Γ ▻ B ⊢ₚ A :=
+theorem liftProof (d : Γ ⊢ A) : Γ ▻ B ⊢ A :=
   weaken d (λ h => .inr h)
 
 /--
@@ -293,7 +314,7 @@ theorem liftProof (d : Γ ⊢ₚ A) : Γ ▻ B ⊢ₚ A :=
 @nl A context is consistent if no derivation from it ends in absurdity.
 @formula $$\mathrm{Con}(\Gamma) \iff \Gamma \nvdash \bot$$
 -/
-def Consistent (Γ : Context) : Prop := ¬ (Γ ⊢ₚ bot)
+def Consistent (Γ : Context) : Prop := Γ ⊬ ⊥
 
 /--
 @name A consistent choice
@@ -308,7 +329,7 @@ Applying the former to the latter contradicts consistency.
 -/
 theorem chooseNegative (h : Consistent Γ)
     (bad : ¬ Consistent (Γ ▻ A)) : Consistent (Γ ▻ ∼A) := by
-  have d : Γ ▻ A ⊢ₚ bot := Classical.byContradiction bad
+  have d : Γ ▻ A ⊢ ⊥ := Classical.byContradiction bad
   exact λ e => h (impE (impI d) (raa e))
 
 open Classical
@@ -342,7 +363,7 @@ noncomputable def stage (Γ : Context) : Nat → Context
 @proof Each step is a context extension. Iterate the inclusion.
 -/
 theorem persists {m n : Nat} (le : m ≤ n) :
-    ∀ {C}, stage Γ m C → stage Γ n C := by
+    stage Γ m ⊆ stage Γ n := by
   intro C h
   induction le with
   | refl => exact h
@@ -401,7 +422,7 @@ b(A \circ B)&=\max\{b(A),b(B)\}
 -/
 def bound : Formula → Nat
   | atom i => i + 1
-  | bot => 0
+  | ⊥ => 0
   | A ⋏ B | A ⋎ B | A ⟶ B => max (bound A) (bound B)
 
 /--
@@ -416,7 +437,7 @@ D(\Delta,v,A) \iff {}&
 \end{aligned}$$
 -/
 def Agrees (Δ : Context) (v : Valuation) (A : Formula) : Prop :=
-  (v ⊩ A ∧ Δ ⊢ₚ A) ∨ (¬ (v ⊩ A) ∧ Δ ⊢ₚ ∼A)
+  (v ⊨ A ∧ Δ ⊢ A) ∨ (v ⊭ A ∧ Δ ⊢ ∼A)
 
 /--
 @name Agreement on atoms
@@ -451,7 +472,7 @@ A refutation of either conjunct refutes the conjunction by projection.
 -/
 theorem agreeAnd (l : Agrees Δ v A) (r : Agrees Δ v B) :
     Agrees Δ v (A ⋏ B) := by
-  have ab : Δ ▻ (A ⋏ B) ⊢ₚ A ⋏ B := hyp (.inl rfl)
+  have ab : Δ ▻ (A ⋏ B) ⊢ A ⋏ B := hyp (.inl rfl)
   rcases l with ⟨a, da⟩ | ⟨na, dna⟩
   · rcases r with ⟨b, db⟩ | ⟨nb, dnb⟩
     · exact .inl ⟨⟨a, b⟩, andI da db⟩
@@ -474,7 +495,7 @@ theorem agreeOr (l : Agrees Δ v A) (r : Agrees Δ v B) :
   · exact .inl ⟨Or.inl a, orL da⟩
   rcases r with ⟨b, db⟩ | ⟨nb, dnb⟩
   · exact .inl ⟨Or.inr b, orR db⟩
-  have ab : Δ ▻ (A ⋎ B) ⊢ₚ A ⋎ B := hyp (.inl rfl)
+  have ab : Δ ▻ (A ⋎ B) ⊢ A ⋎ B := hyp (.inl rfl)
   exact .inr ⟨λ h => Or.elim h na nb, impI (orE ab
     (impE (liftProof (liftProof dna)) (hyp (.inl rfl)))
     (impE (liftProof (liftProof dnb)) (hyp (.inl rfl))))⟩
@@ -496,7 +517,7 @@ theorem agreeImp (l : Agrees Δ v A) (r : Agrees Δ v B) :
   rcases r with ⟨b, db⟩ | ⟨nb, dnb⟩
   · exact .inl ⟨λ _ => b, impI (liftProof db)⟩
   rcases l with ⟨a, da⟩ | ⟨na, dna⟩
-  · have f : Δ ▻ (A ⟶ B) ⊢ₚ A ⟶ B := hyp (.inl rfl)
+  · have f : Δ ▻ (A ⟶ B) ⊢ A ⟶ B := hyp (.inl rfl)
     exact .inr ⟨λ h => nb (h a),
       impI (impE (liftProof dnb) (impE f (liftProof da)))⟩
   · exact .inl ⟨λ h => False.elim (na h),
@@ -544,9 +565,9 @@ we have $S_n \vdash A$. The negative case of \cref{lem:truth} would give
 $S_n \vdash \neg A$, contradicting consistency at stage $n$.
 Thus $v_\Gamma \models A$.
 -/
-theorem modelExists (h : Consistent Γ) : Models (assignment Γ) Γ := by
+theorem modelExists (h : Consistent Γ) : assignment Γ ⊨ Γ := by
   intro A ha
-  have d : stage Γ (bound A) ⊢ₚ A :=
+  have d : stage Γ (bound A) ⊢ A :=
     hyp (persists (m := 0) (Nat.zero_le _) ha)
   rcases truthLemma (Γ := Γ) A (Nat.le_refl _) with pos | neg
   · exact pos.1
@@ -565,10 +586,10 @@ $$\Gamma \nvdash A \quad\Longrightarrow\quad
 $A$ from $\Gamma$. Apply \cref{lem:model} to this consistent extension.
 Its model satisfies the original assumptions and also $\neg A$.
 -/
-theorem countermodel (h : ¬ (Γ ⊢ₚ A)) :
-    ∃ v, Models v Γ ∧ ¬ (v ⊩ A) := by
+theorem countermodel (h : Γ ⊬ A) :
+    ∃ v, v ⊨ Γ ∧ v ⊭ A := by
   have c : Consistent (Γ ▻ ∼A) := λ d => h (raa d)
-  have m : Models (assignment (Γ ▻ ∼A)) (Γ ▻ ∼A) := modelExists c
+  have m : assignment (Γ ▻ ∼A) ⊨ (Γ ▻ ∼A) := modelExists c
   exact ⟨assignment (Γ ▻ ∼A), λ a => m (.inr a), m (A := ∼A) (.inl rfl)⟩
 
 /--
@@ -581,7 +602,7 @@ even if the set of premises is infinite.
 satisfies every premise and falsifies the conclusion, contradicting
 the given entailment.
 -/
-theorem completeness (h : Γ ⊨ₚ A) : Γ ⊢ₚ A := by
+theorem completeness (h : Γ ⊨ A) : Γ ⊢ A := by
   apply Classical.byContradiction
   intro absent
   obtain ⟨v, m, na⟩ := countermodel absent
@@ -595,7 +616,7 @@ of the assumptions.
 @formula $$\Gamma \vdash A \quad\Longleftrightarrow\quad \Gamma \models A$$
 @proof Combine \cref{thm:soundness} and \cref{thm:completeness}.
 -/
-theorem adequacy : (Γ ⊢ₚ A) ↔ (Γ ⊨ₚ A) :=
+theorem adequacy : (Γ ⊢ A) ↔ (Γ ⊨ A) :=
   ⟨soundness, completeness⟩
 
 /-!
@@ -611,12 +632,12 @@ derivation of Peirce's law by reasoning about truth values.
 @label cor:peirce
 @nl From a way to prove $A$ using $A \to B$ as a hypothesis,
 classical logic lets us conclude $A$ outright.
-@formula $$\vdash ((A \to B) \to A) \to A$$
+@formula $$\varnothing \vdash ((A \to B) \to A) \to A$$
 @proof By completeness it suffices to check an arbitrary valuation.
 Suppose $(A \to B) \to A$ holds but $A$ is false. Then $A \to B$
 holds vacuously. Applying the supposition forces $A$, a contradiction.
 -/
-theorem peirce : (λ _ => False) ⊢ₚ ((A ⟶ B) ⟶ A) ⟶ A := by
+theorem peirce : ∅ ⊢ ((A ⟶ B) ⟶ A) ⟶ A := by
   apply completeness
   intro v _ f
   exact Classical.byContradiction

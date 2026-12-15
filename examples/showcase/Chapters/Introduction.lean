@@ -1,6 +1,6 @@
 /-!
 Can we derive Peirce's law without a single premise?
-$$\vdash ((A \to B) \to A) \to A$$
+$$\varnothing \vdash ((A \to B) \to A) \to A$$
 
 A truth table settles validity. To turn that observation into a
 proof we need a bridge between valuations and deductions.

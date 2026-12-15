@@ -30,16 +30,25 @@ without a Lean installation. Run `make showcase-pdf` with TeX Live and
 
 ## Notation
 
+Use `open Propositional` to bring the notation into scope. Lean uses
+the types on either side of `⊨` to distinguish truth, satisfaction and
+semantic consequence.
+
 | Mathematics | Lean | Meaning |
 | --- | --- | --- |
-| $p_i, \bot$ | `atom i`, `bot` | An atom and falsity |
+| $p_i, \bot$ | `Formula.atom i`, `⊥` | An atom and falsity |
 | $A \land B, A \lor B$ | `A ⋏ B`, `A ⋎ B` | Conjunction and disjunction |
 | $A \to B, \neg A$ | `A ⟶ B`, `∼A` | Implication and negation |
+| $\varnothing$ | `∅` | The empty context |
+| $A \in \Gamma$ | `A ∈ Γ` | Membership |
+| $\Gamma \subseteq \Delta$ | `Γ ⊆ Δ` | Context inclusion |
 | $\Gamma,A$ | `Γ ▻ A` | Extend a context |
-| $v \models A$ | `v ⊩ A` | Truth at a valuation |
-| $v \models \Gamma$ | `Models v Γ` | Satisfaction of all premises |
-| $\Gamma \vdash A$ | `Γ ⊢ₚ A` | Derivability |
-| $\Gamma \models A$ | `Γ ⊨ₚ A` | Semantic consequence |
+| $v \models A$ | `v ⊨ A` | Truth at a valuation |
+| $v \models \Gamma$ | `v ⊨ Γ` | Satisfaction of all premises |
+| $\Gamma \vdash A$ | `Γ ⊢ A` | Derivability |
+| $\Gamma \models A$ | `Γ ⊨ A` | Semantic consequence |
+| $\Gamma \nvdash A$ | `Γ ⊬ A` | Underivability |
+| $v \not\models A$ | `v ⊭ A` | Falsity at a valuation |
 
 [main.lean](main.lean) and [document.tex](document.tex) arrange the same
 introduction and proofs for web and print. Check the proof file directly
