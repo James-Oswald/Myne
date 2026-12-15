@@ -23,7 +23,7 @@ REPO = Path(__file__).resolve().parents[1]
 def make_chain(path: Path, unused: int, retained: int) -> None:
     """A valid Lean chapter with one unused and one theorem-reachable chain."""
     path.mkdir()
-    lines = ["/-! # Dependency workload -/", "/--", "@capture block",
+    lines = ["/-! # Dependency workload -/", "/-!", "@capture block",
              "@nl A synthetic chain of natural-number definitions.", "-/"]
     for prefix, count in (("unused", unused), ("retained", retained)):
         for i in range(count):

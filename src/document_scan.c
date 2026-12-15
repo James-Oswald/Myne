@@ -148,7 +148,8 @@ int document_text_next(const File *f, size_t n, size_t *cursor, size_t *start, s
         }
         *start = i + 3;
         *end = close;
-        *cursor = close + 2;
+        const LeanCapture *capture = lean_capture_at(f, i);
+        *cursor = capture ? capture->next : close + 2;
         return 1;
     }
     *cursor = n;

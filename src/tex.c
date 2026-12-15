@@ -314,27 +314,23 @@ static void warn_tex_captured_refs(void) {
         if (code == nsegs || segs[code].kind != SEG_CODE) continue;
         const char *source = segs[code].s;
         size_t n = strlen(source);
-        for (size_t line = 0; line < n;) {
-            size_t end = line;
-            while (end < n && source[end] != '\n') end++;
-            char *name = lean_syntactic_name(source + line, end - line);
-            if (name) {
-                Buf ref = {0}, cref = {0};
-                add(&ref, "\\ref{"); add(&ref, name); add(&ref, "}");
-                add(&cref, "\\cref{"); add(&cref, name); add(&cref, "}");
-                for (int f = 0; f < nfiles; f++) {
-                    const char *text = files[f].lean ? files[f].tex : files[f].data;
-                    if (text && (strstr(text, ref.s) || strstr(text, cref.s))) {
-                        fprintf(stderr, "myne: warning: reference %s uses a declaration inside a captured block; use @label for a stable name\n",
-                                name);
-                        break;
-                    }
+        size_t cursor = 0;
+        char *name;
+        while ((name = lean_next_name(source, n, &cursor))) {
+            Buf ref = {0}, cref = {0};
+            add(&ref, "\\ref{"); add(&ref, name); add(&ref, "}");
+            add(&cref, "\\cref{"); add(&cref, name); add(&cref, "}");
+            for (int f = 0; f < nfiles; f++) {
+                const char *text = files[f].lean ? files[f].tex : files[f].data;
+                if (text && (strstr(text, ref.s) || strstr(text, cref.s))) {
+                    fprintf(stderr, "myne: warning: reference %s uses a declaration inside a captured block; use @label for a stable name\n",
+                            name);
+                    break;
                 }
-                free(ref.s);
-                free(cref.s);
             }
+            free(ref.s);
+            free(cref.s);
             free(name);
-            line = end < n ? end + 1 : end;
         }
     }
 }

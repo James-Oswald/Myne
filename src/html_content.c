@@ -1290,15 +1290,10 @@ static void code_html(const char *s, int segment) {
                 add(b, "\"></span>");
             }
         }
-        size_t j = i + 1;
+        size_t j = lean_skip_non_doc(s, n, i);
         const char *syntax_class = NULL;
-        if (j < n && s[i] == '-' && s[j] == '-') {
-            while (j < n && s[j] != '\n') j++;
-            syntax_class = "comment";
-        } else if (s[i] == '"') {
-            while (j < n && (s[j] != '"' || s[j - 1] == '\\')) j++;
-            if (j < n) j++;
-            syntax_class = "str";
+        if (j > i + 1) {
+            syntax_class = s[i] == '/' || s[i] == '-' ? "comment" : "str";
         } else if (isalpha((unsigned char)s[i]) || s[i] == '_') {
             while (j < n && (isalnum((unsigned char)s[j]) || s[j] == '_')) j++;
             if (keyword(s + i, j - i)) syntax_class = "kw";
@@ -1487,7 +1482,6 @@ int render_html_document(void) {
                 next_statement_number(&number);
                 target = new_ref_target(number.s, heading);
                 add_ref_label(segs[i].label, target, 0);
-                add_ref_label(segs[i].raw_name, target, segs[i].capture);
                 int code_segment = -1;
                 for (int j = i + 1; j < nsegs && segs[j].kind != SEG_BOX_CLOSE; j++) {
                     if (segs[j].kind == SEG_CODE) {
@@ -1498,15 +1492,11 @@ int render_html_document(void) {
                 if (code_segment >= 0) {
                     const char *source = segs[code_segment].s;
                     size_t n = strlen(source);
-                    for (size_t line = 0; line < n;) {
-                        size_t end = line;
-                        while (end < n && source[end] != '\n') end++;
-                        char *name = lean_syntactic_name(source + line, end - line);
-                        if (name) {
-                            add_ref_label(name, target, segs[i].capture);
-                        }
+                    size_t cursor = 0;
+                    char *name;
+                    while ((name = lean_next_name(source, n, &cursor))) {
+                        add_ref_label(name, target, segs[i].capture);
                         free(name);
-                        line = end < n ? end + 1 : end;
                     }
                 }
             } else {

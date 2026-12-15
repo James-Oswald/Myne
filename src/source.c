@@ -12,10 +12,8 @@ static int lean_kind(const char *s, size_t n) {
         while (i < n && isspace((unsigned char)s[i])) {
             i++;
         }
-        if (i + 1 < n && s[i] == '-' && s[i + 1] == '-') {
-            while (i < n && s[i] != '\n') {
-                i++;
-            }
+        if (i + 1 < n && (s[i] == '-' || s[i] == '/') && s[i + 1] == '-') {
+            i = lean_skip_non_doc(s, n, i);
             continue;
         }
         if (i + 1 < n && s[i] == '@' && s[i + 1] == '[') {
@@ -97,7 +95,7 @@ static const char *lean_environment(int kind) {
 
 typedef struct {
     Buf name, label, nl, formula, proof, plain;
-    int annotated, capture, type;
+    int annotated, type;
     HumanReviewStatus statement_review, proof_review;
 } LeanDoc;
 
@@ -243,15 +241,7 @@ static LeanDoc lean_doc_parse(const char *s, size_t n, const char *rel) {
                 }
                 field = NULL;
             } else if (tag_len == 7 && !memcmp(tag, "capture", 7)) {
-                const char *value = s + i + value_start;
-                size_t value_len = end - i - value_start;
-                while (value_len && isspace((unsigned char)value[value_len - 1])) {
-                    value_len--;
-                }
-                if (value_len != 5 || memcmp(value, "block", 5) || doc.capture) {
-                    die("expected a single @capture block directive");
-                }
-                doc.capture = 1;
+                /* Already validated when matching markers. */
                 field = NULL;
             } else if (tag_len == 4 || (tag_len == 5 && !memcmp(tag, "label", 5))) {
                 field = tag_len == 4 ? &doc.name : &doc.label;
@@ -400,7 +390,6 @@ static void segment(int kind, const char *s, size_t n) {
     target[*count].doc_name = NULL;
     target[*count].doc_nl = NULL;
     target[*count].doc_formula = NULL;
-    target[*count].raw_name = NULL;
     target[*count].label = NULL;
     target[*count].file = -1;
     target[*count].source_offset = 0;
@@ -469,103 +458,136 @@ static void expand_text(const char *source, const char *s, size_t n, int depth) 
     segment(SEG_TEXT, s + start, n - start);
 }
 
-typedef struct {
-    size_t end, next;
-} LeanCodeEnd;
-
-/* A capture marker must be a whole line comment outside strings and block comments. */
-static LeanCodeEnd lean_code_end(const char *s, size_t n, size_t begin, int capture,
-                                 const char *rel) {
-    if (!capture) {
-        for (size_t i = begin; i < n;) {
-            size_t line_end = i;
-            while (line_end < n && s[line_end] != '\n') {
-                line_end++;
+/* Check only the capture directive here. Other tags matter once the group is known. */
+static int capture_header(const File *f, size_t header, size_t close, int *annotated) {
+    const char *s = f->data;
+    int explicit_block = 0;
+    *annotated = 0;
+    for (size_t line = header + 3; line < close;) {
+        size_t end = line;
+        while (end < close && s[end] != '\n') end++;
+        const char *tag;
+        size_t len, value;
+        if (lean_doc_tag(s + line, end - line, &tag, &len, &value)) {
+            *annotated = 1;
+            if (len == 7 && !memcmp(tag, "capture", 7)) {
+                if (s[header + 2] != '!') {
+                    die("%s: use /-! ... -/ for @capture block", f->rel);
+                    return 0;
+                }
+                size_t tail = end;
+                while (tail > line + value && isspace((unsigned char)s[tail - 1])) tail--;
+                if (explicit_block || tail - line - value != 5 ||
+                    memcmp(s + line + value, "block", 5)) {
+                    die("%s: expected a single @capture block directive", f->rel);
+                    return 0;
+                }
+                explicit_block = 1;
             }
+        }
+        line = end + 1;
+    }
+    return explicit_block;
+}
+
+/* Only a standalone line comment closes a group. */
+static size_t capture_marker(const char *s, size_t n, size_t i) {
+    if (i && s[i - 1] != '\n') return 0;
+    while (i < n && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r')) i++;
+    const char marker[] = "--myne:end";
+    if (n - i < sizeof(marker) - 1 || memcmp(s + i, marker, sizeof(marker) - 1)) return 0;
+    i += sizeof(marker) - 1;
+    while (i < n && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r')) i++;
+    if (i < n && s[i] != '\n') return 0;
+    return i < n ? i + 1 : n;
+}
+
+/* Match once before include discovery so member docs are code in every pass.
+   An explicit opener stays selected. Otherwise use the most recent module doc. */
+void lean_find_captures(File *f) {
+    const char *s = f->data;
+    size_t n = strlen(s), header = n, begin = n, capacity = 0;
+    int explicit_block = 0, annotated = 0;
+    for (size_t i = 0; i < n;) {
+        if (!explicit_block && lean_doc_at(s, n, i)) {
+            size_t close = lean_doc_close(s, n, i);
+            if (close == n) {
+                die("unclosed Lean comment in %s", f->rel);
+                return;
+            }
+            int tags;
+            explicit_block = capture_header(f, i, close, &tags);
+            if (failed) return;
+            if (s[i + 2] == '!') {
+                header = i;
+                begin = close + 2;
+                annotated = tags;
+            }
+            i = close + 2;
+            continue;
+        }
+        size_t next = capture_marker(s, n, i);
+        if (!next) {
+            i = lean_skip_non_doc(s, n, i);
+            continue;
+        }
+        if (header == n) {
+            die("%s: --myne:end without a preceding /-! ... -/ block", f->rel);
+            return;
+        }
+        size_t end = i;
+        while (end > begin && isspace((unsigned char)s[end - 1])) end--;
+        if (end == begin) {
+            die("empty @capture block in %s", f->rel);
+            return;
+        }
+        if (!annotated) {
+            size_t line = 1;
+            for (size_t j = 0; j < header; j++) line += s[j] == '\n';
+            fprintf(stderr, "myne: warning: %s:%zu: implicit /-! capture has no @ tags. "
+                    "Check the placement of --myne:end.\n", f->rel, line);
+        }
+        if (f->ncaptures == capacity) {
+            capacity = capacity ? capacity * 2 : 8;
+            f->captures = realloc(f->captures, capacity * sizeof(*f->captures));
+            if (!f->captures) exit(2);
+        }
+        f->captures[f->ncaptures++] = (LeanCapture){header, end, next};
+        header = n;
+        explicit_block = 0;
+        i = next;
+    }
+    if (explicit_block) die("missing --myne:end for @capture block in %s", f->rel);
+}
+
+const LeanCapture *lean_capture_at(const File *f, size_t header) {
+    size_t lo = 0, hi = f->ncaptures;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (f->captures[mid].header < header) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < f->ncaptures && f->captures[lo].header == header ? &f->captures[lo] : NULL;
+}
+
+/* A single declaration ends at a blank line, another doc, or an appendix boundary. */
+static size_t lean_code_end(const char *s, size_t n, size_t begin) {
+    for (size_t i = begin; i < n; i = lean_skip_non_doc(s, n, i)) {
+        /* Indented field docs belong to the enclosing structure. */
+        if (lean_doc_at(s, n, i) && (i == begin || s[i - 1] == '\n' || s[i + 2] == '!')) return i;
+        if (!i || s[i - 1] == '\n') {
+            if (s[i] == '\n' || (s[i] == '\r' && i + 1 < n && s[i + 1] == '\n')) return i;
             size_t next = 0;
             char *name = NULL;
             int directive = appendix_directive(s, n, i, &next, &name);
             free(name);
-            if (directive) {
-                size_t end = i;
-                while (end > begin && isspace((unsigned char)s[end - 1])) {
-                    end--;
-                }
-                return (LeanCodeEnd){end, i};
-            }
-            size_t blank_line = line_end + 1;
-            if (line_end < n && blank_line < n && s[blank_line] == '\r') {
-                blank_line++;
-            }
-            if (line_end < n && blank_line < n && s[blank_line] == '\n') {
-                size_t end = line_end;
-                while (end > begin && isspace((unsigned char)s[end - 1])) {
-                    end--;
-                }
-                return (LeanCodeEnd){end, line_end + 1};
-            }
-            i = line_end < n ? line_end + 1 : line_end;
+            if (directive) return i;
         }
-        return (LeanCodeEnd){n, n};
     }
-    int block_depth = 0, quoted = 0, escaped = 0;
-    for (size_t i = begin; i < n;) {
-        size_t line_end = i;
-        while (line_end < n && s[line_end] != '\n') {
-            line_end++;
-        }
-        if (!block_depth && !quoted) {
-            size_t p = i;
-            while (p < line_end && (s[p] == ' ' || s[p] == '\t' || s[p] == '\r')) {
-                p++;
-            }
-            size_t tail = line_end;
-            while (tail > p && (s[tail - 1] == ' ' || s[tail - 1] == '\t' || s[tail - 1] == '\r')) {
-                tail--;
-            }
-            if (tail - p == 10 && !memcmp(s + p, "--myne:end", 10)) {
-                size_t end = i;
-                while (end > begin && isspace((unsigned char)s[end - 1])) {
-                    end--;
-                }
-                if (end == begin) {
-                    die("empty @capture block in %s", rel);
-                }
-                return (LeanCodeEnd){end, line_end < n ? line_end + 1 : line_end};
-            }
-        }
-        for (size_t p = i; p < line_end;) {
-            if (quoted) {
-                if (escaped) {
-                    escaped = 0;
-                } else if (s[p] == '\\') {
-                    escaped = 1;
-                } else if (s[p] == '"') {
-                    quoted = 0;
-                }
-                p++;
-            } else if (p + 1 < line_end && s[p] == '/' && s[p + 1] == '-') {
-                block_depth++;
-                p += 2;
-            } else if (block_depth && p + 1 < line_end && s[p] == '-' && s[p + 1] == '/') {
-                block_depth--;
-                p += 2;
-            } else if (!block_depth && p + 1 < line_end && s[p] == '-' && s[p + 1] == '-') {
-                break;
-            } else if (!block_depth && s[p] == '"') {
-                quoted = 1;
-                p++;
-            } else {
-                p++;
-            }
-        }
-        i = line_end < n ? line_end + 1 : line_end;
-    }
-    die("missing --myne:end for @capture block in %s", rel);
-    return (LeanCodeEnd){n, n};
+    return n;
 }
 
-/* Lean prose lives in /-! and /-- comments; the latter owns the next code block. */
+/* Render module prose, single declarations, and captured groups in source order. */
 void flatten(int id, int depth) {
     if (depth > MAX_FILES) {
         die("inclusion depth exceeded");
@@ -616,7 +638,8 @@ void flatten(int id, int depth) {
             i = lean_skip_non_doc(s, n, i);
             continue;
         }
-        int kind = s[i + 2];
+        const LeanCapture *capture = lean_capture_at(f, i);
+        int box_doc = capture || s[i + 2] == '-';
         size_t start = i + 3, j = lean_doc_close(s, n, i);
         if (j == n) {
             die("unclosed Lean comment in %s", f->rel);
@@ -625,7 +648,7 @@ void flatten(int id, int depth) {
         size_t begin = j + 2;
         size_t code_end = begin;
         size_t resume = begin;
-        if (kind == '-') {
+        if (box_doc) {
             while (begin < n && isspace((unsigned char)s[begin])) {
                 begin++;
             }
@@ -633,9 +656,9 @@ void flatten(int id, int depth) {
             char *hover_name = doc.name.n ? slice(doc.name.s, lean_doc_trimmed_len(&doc.name)) : NULL;
             char *hover_nl = doc.nl.n ? slice(doc.nl.s, lean_doc_trimmed_len(&doc.nl)) : NULL;
             char *hover_formula = doc.formula.n ? slice(doc.formula.s, lean_doc_trimmed_len(&doc.formula)) : NULL;
-            LeanCodeEnd boundary = lean_code_end(s, n, begin, doc.capture, f->rel);
-            code_end = boundary.end;
-            resume = boundary.next;
+            resume = capture ? capture->next : lean_code_end(s, n, begin);
+            code_end = capture ? capture->end : resume;
+            while (code_end > begin && isspace((unsigned char)s[code_end - 1])) code_end--;
             int declaration = code_end > begin ?
                 lean_doc_kind(&doc, s + begin, code_end - begin) : LEAN_CODE;
             lean_doc_validate_review(&doc, declaration, f->rel);
@@ -652,8 +675,7 @@ void flatten(int id, int depth) {
                 segment(SEG_BOX_OPEN, label.s, label.n);
                 Segment *box = appendix_capture ? &appendix_segs[nappendix_segs - 1]
                                                  : &segs[nsegs - 1];
-                box->raw_name = lean_syntactic_name(s + begin, code_end - begin);
-                box->capture = doc.capture;
+                box->capture = capture != NULL;
                 box->statement_review = doc.statement_review;
                 box->proof_review = doc.proof_review;
                 if (doc.label.n) {
@@ -684,7 +706,7 @@ void flatten(int id, int depth) {
             free(hover_nl);
             free(hover_formula);
         }
-        if (kind == '-' && code_end > begin) {
+        if (box_doc && code_end > begin) {
             segment(SEG_BOX_CLOSE, "", 0);
             i = resume;
             continue;
@@ -973,18 +995,16 @@ static void markdown_tex(Buf *b, const char *s, size_t n, int isroot, int *top_h
 
 static void lean_doc_labels(Buf *out, const char *source, size_t n, const Buf *custom) {
     size_t custom_len = lean_doc_trimmed_len(custom);
-    for (size_t line = 0; line < n;) {
-        size_t end = line;
-        while (end < n && source[end] != '\n') end++;
-        char *name = lean_syntactic_name(source + line, end - line);
-        if (name && !(custom_len == strlen(name) &&
-                      !memcmp(custom->s, name, custom_len))) {
+    size_t cursor = 0;
+    char *name;
+    while ((name = lean_next_name(source, n, &cursor))) {
+        if (!(custom_len == strlen(name) &&
+              !memcmp(custom->s, name, custom_len))) {
             add(out, "\\label{");
             add(out, name);
             add(out, "}\n");
         }
         free(name);
-        line = end < n ? end + 1 : end;
     }
     if (custom_len) {
         add(out, "\\label{");
@@ -1034,24 +1054,25 @@ static void translate_lean(File *f, int isroot) {
             i = lean_skip_non_doc(s, n, i);
             continue;
         }
-        int kind = s[i + 2];
+        const LeanCapture *capture = lean_capture_at(f, i);
+        int box_doc = capture || s[i + 2] == '-';
         size_t start = i + 3, j = lean_doc_close(s, n, i);
         if (j == n) {
             break;
         }
         i = j + 2;
-        if (kind == '-') {
+        if (box_doc) {
             while (i < n && isspace((unsigned char)s[i])) {
                 i++;
             }
             size_t begin = i;
             LeanDoc doc = lean_doc_parse(s + start, j - start, f->rel);
-            LeanCodeEnd boundary = lean_code_end(s, n, i, doc.capture, f->rel);
-            i = boundary.next;
-            int declaration = boundary.end > begin ?
-                lean_doc_kind(&doc, s + begin, boundary.end - begin) : LEAN_CODE;
+            i = capture ? capture->next : lean_code_end(s, n, begin);
+            size_t code_end = capture ? capture->end : i;
+            int declaration = code_end > begin ?
+                lean_doc_kind(&doc, s + begin, code_end - begin) : LEAN_CODE;
             lean_doc_validate_review(&doc, declaration, f->rel);
-            if (boundary.end > begin) {
+            if (code_end > begin) {
                 const char *environment = lean_environment(declaration);
                 if (environment) {
                     add(out, "\n\\begin{");
@@ -1065,7 +1086,7 @@ static void translate_lean(File *f, int isroot) {
                         add(out, "}\n");
                     }
                     f->has_boxes = 1;
-                    lean_doc_labels(out, s + begin, boundary.end - begin, &doc.label);
+                    lean_doc_labels(out, s + begin, code_end - begin, &doc.label);
                 }
                 if (doc.annotated) {
                     Buf body = {0};

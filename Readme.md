@@ -90,7 +90,7 @@ The generated directory can also be passed to another host's upload or deploy ac
 
 The [Myne KaTeX Preview extension](vscode-extension/README.md) opens a live side preview for Lean, Markdown, and LaTeX files. It renders inline and display math with KaTeX and works offline. To package it as a VSIX, run `npm run prepare-assets` from `vscode-extension/` to build the browser assets from the KaTeX submodule, then run `vsce package` there. Generated packaging assets are Git-ignored.
 
-For a Lean `/-- ... -/` comment attached to a `def`, `lemma`, `theorem`, `corollary`, or `instance`, HTML places the comment and highlighted declaration inside one box. Instances are treated as theorems by default. TeX emits the comment in an AMS `definition`, `lemma`, `theorem`, or `corollary` environment and omits the Lean source. Module comments (`/-! ... -/`) remain document prose.
+For a Lean `/-- ... -/` comment attached to a `def`, `lemma`, `theorem`, `corollary`, or `instance`, HTML places the comment and highlighted declaration inside one box. Instances are treated as theorems by default. TeX emits the comment in an AMS `definition`, `lemma`, `theorem`, or `corollary` environment and omits the Lean source. Module comments (`/-! ... -/`) provide document prose and can also introduce a [group of declarations](#capture-blocks).
 
 When generating TeX from Lean documentation, Myne translates common Unicode math symbols inside `$...$`, `$$...$$`, `\(...\)`, and `\[...\]` into LaTeX commands. This includes Greek letters, operators, relations, arrows, set symbols, and common superscripts and subscripts; Unicode outside math delimiters is preserved.
 
@@ -271,7 +271,7 @@ If the root file is a latex file, it should contain a document class command wit
 
 ### Lean tag glossary
 
-Put each tag at the start of a line in the `/-- ... -/` doc comment immediately before a Lean declaration. Tag names are case-sensitive. The text for `@nl`, `@formula`, and `@proof` can span lines until the next tag or the end of the comment. Put the title on the same line as `@name` or on the next nonblank line. For other tags, put the value on the same line as the tag.
+Use `/-- ... -/` for a single Lean declaration and `/-! ... -/` for a [capture block](#capture-blocks). Put each tag at the start of a line in the comment. Tag names are case-sensitive. The text for `@nl`, `@formula`, and `@proof` can span lines until the next tag or the end of the comment. Put the title on the same line as `@name` or on the next nonblank line. For other tags, put the value on the same line as the tag.
 
 | Tag | What it does | Example |
 | --- | --- | --- |
@@ -281,7 +281,7 @@ Put each tag at the start of a line in the `/-- ... -/` doc comment immediately 
 | `@formula` | Displays a formula below the statement. Myne adds `$$` delimiters if omitted. | `@formula n + 0 = n` |
 | `@proof` | Adds a proof in words. Myne keeps the inferred declaration kind, or uses theorem if the kind is unknown. | `@proof This follows from the definition of addition.` |
 | `@type` | Overrides the declaration kind in HTML and TeX. Accepts `def`, `lemma`, `theorem`, or `corollary`. | `@type lemma` |
-| `@capture` | With the value `block`, includes all following Lean code through the next standalone `--myne:end` in one HTML code box. The end marker is required and is hidden from readers. | `@capture block` |
+| `@capture` | Marks a `/-! ... -/` module comment as the start of a group. Requires a standalone `--myne:end` line. | `@capture block` |
 | `@statementReview` | Records human review of a definition, lemma, theorem, or corollary statement. | `@statementReview pending` |
 | `@proofReview` | Records human review of a lemma, theorem, or corollary proof, independently of its statement. | `@proofReview changes-requested` |
 
@@ -291,22 +291,34 @@ See the [annotated declarations example](examples/annotations/main.lean) for a s
 
 Use `\label{key}` on a numbered heading or inside a declaration, then `\ref{key}` for its number or `\cref{key}` for its type and number in the web view and TeX. Documented Lean declarations can also be referenced by their source names, such as `\ref{TM.Tape.NextInput_wf}`, without `@label`. A captured block accepts the name of any declaration it contains; Myne warns when such a name is referenced because `@label` is more stable for the block. TeX output automatically imports `cleveref` when `\cref` is used.
 
-For example, this capture shows both declarations in one HTML box despite the blank line. TeX renders the comment once and omits the Lean code.
+### Capture blocks
+
+Use a `/-! ... -/` module comment to describe several declarations together. End the group with `--myne:end` on its own line. Myne renders one HTML box and infers its kind from the first declaration unless you set `@type`. Each declaration can keep its own Lean `/-- ... -/` doc comment. These comments appear only in the code view. TeX shows the group description once and omits the code.
+
+With `@capture block`, the group extends to the next standalone `--myne:end`, even across other module comments. Without that tag, Myne pairs the end marker with the nearest preceding `/-! ... -/` since the previous capture. If that comment has no recognized Myne tags, Myne still captures the group and warns with the file and line so you can check for accidental capture of ordinary prose.
+
+To migrate an existing `/--` comment containing `@capture block`, change its opener to `/-!`.
 
 ```lean
-/--
+/-!
 @name Doubling
 @capture block
 @nl
 Doubling adds a number to itself.
 -/
+/-- Add a natural number to itself. -/
 def double (n : Nat) := n + n
 
+/-- Unfold the definition of doubling. -/
 theorem double_eq_add (n : Nat) : double n = n + n := by rfl
 --myne:end
 ```
 
+### Appendices
+
 Use `--myne:appendix_start NAME` and `--myne:appendix_end` as standalone Lean line comments to move the enclosed material to a named appendix after the main text. In web output, appendices are grouped under an **Appendices** category, with each appendix on its own page beneath it and lettered A, B, and so on; declaration numbering restarts within each appendix. TeX output places `\appendix` in the root document after the main text, then inputs the named appendix sections. Markers must be paired and cannot nest.
+
+### Separate TeX root
 
 Set `texRoot` to use a separate LaTeX document for TeX and PDF
 output. Myne follows that document's usual `\input` and `\include` commands.

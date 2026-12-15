@@ -92,18 +92,31 @@ static int dependency_declaration(const char *s, size_t begin, size_t end, size_
     return 1;
 }
 
-char *lean_syntactic_name(const char *source, size_t n) {
-    for (size_t line = 0; line < n;) {
+/* Walk actual source lines, skipping examples inside comments and strings. */
+static char *next_declaration(const char *source, size_t n, size_t *cursor,
+                              size_t *start, size_t *keyword, int *kind) {
+    while (*cursor < n) {
+        size_t line = *cursor;
+        while (line + 1 < n && source[line] == '/' && source[line + 1] == '-') {
+            line = lean_skip_non_doc(source, n, line);
+            while (line < n && (source[line] == ' ' || source[line] == '\t')) line++;
+        }
         size_t end = line;
-        while (end < n && source[end] != '\n') end++;
-        size_t keyword = 0, name = 0, name_len = 0;
-        int kind = LEAN_CODE;
-        if (dependency_declaration(source, line, end, &keyword, &name, &name_len, &kind)) {
+        while (end < n && source[end] != '\n') end = lean_skip_non_doc(source, n, end);
+        *cursor = end < n ? end + 1 : end;
+        size_t name, name_len;
+        if (dependency_declaration(source, line, end, keyword, &name, &name_len, kind)) {
+            *start = line;
             return slice(source + name, name_len);
         }
-        line = end < n ? end + 1 : end;
     }
     return NULL;
+}
+
+char *lean_next_name(const char *source, size_t n, size_t *cursor) {
+    size_t start, keyword;
+    int kind;
+    return next_declaration(source, n, cursor, &start, &keyword, &kind);
 }
 
 static void dependency_collect_code(const char *source, int segment) {
@@ -111,37 +124,34 @@ static void dependency_collect_code(const char *source, int segment) {
     size_t n = strlen(source), current_start = 0;
     int current_node = -1;
     int first_declaration = 1;
-    for (size_t line = 0; line < n;) {
-        size_t end = line;
-        while (end < n && source[end] != '\n') end++;
-        size_t keyword = 0, name = 0, name_len = 0;
-        int kind = LEAN_CODE;
-        if (dependency_declaration(source, line, end, &keyword, &name, &name_len, &kind)) {
-            if (current_node >= 0) {
-                dependency_nodes[current_node].source = slice(source + current_start, line - current_start);
-            }
-            if (ndependency_nodes >= MAX_SEGS) {
-                die("too many declarations for the dependency graph");
-                return;
-            }
-            current_node = ndependency_nodes++;
-            DependencyNode *node = &dependency_nodes[current_node];
-            memset(node, 0, sizeof(*node));
-            node->name = slice(source + name, name_len);
-            node->file = segs[segment].file;
-            node->graph_id = current_node;
-            node->doc_name = segs[segment].doc_name ? xstrdup(segs[segment].doc_name) : NULL;
-            node->doc_nl = segs[segment].doc_nl ? xstrdup(segs[segment].doc_nl) : NULL;
-            node->doc_formula = segs[segment].doc_formula ? xstrdup(segs[segment].doc_formula) : NULL;
-            node->kind = first_declaration && segs[segment].declaration_kind != LEAN_CODE
-                             ? segs[segment].declaration_kind : kind;
-            first_declaration = 0;
-            node->segment = segment;
-            node->page = -1;
-            node->offset = keyword;
-            current_start = line;
+    size_t cursor = 0, line, keyword;
+    int kind;
+    char *name;
+    while ((name = next_declaration(source, n, &cursor, &line, &keyword, &kind))) {
+        if (current_node >= 0) {
+            dependency_nodes[current_node].source = slice(source + current_start, line - current_start);
         }
-        line = end < n ? end + 1 : end;
+        if (ndependency_nodes >= MAX_SEGS) {
+            free(name);
+            die("too many declarations for the dependency graph");
+            return;
+        }
+        current_node = ndependency_nodes++;
+        DependencyNode *node = &dependency_nodes[current_node];
+        memset(node, 0, sizeof(*node));
+        node->name = name;
+        node->file = segs[segment].file;
+        node->graph_id = current_node;
+        node->doc_name = segs[segment].doc_name ? xstrdup(segs[segment].doc_name) : NULL;
+        node->doc_nl = segs[segment].doc_nl ? xstrdup(segs[segment].doc_nl) : NULL;
+        node->doc_formula = segs[segment].doc_formula ? xstrdup(segs[segment].doc_formula) : NULL;
+        node->kind = first_declaration && segs[segment].declaration_kind != LEAN_CODE
+                         ? segs[segment].declaration_kind : kind;
+        first_declaration = 0;
+        node->segment = segment;
+        node->page = -1;
+        node->offset = keyword;
+        current_start = line;
     }
     if (current_node >= 0) {
         dependency_nodes[current_node].source = slice(source + current_start, n - current_start);

@@ -37,7 +37,7 @@ class DependencyPruningTests(unittest.TestCase):
 
     def test_cascading_prune_and_stable_survivor_edges(self):
         source = """/-! # Dependencies -/
-/--
+/-!
 @capture block
 -/
 def dead_leaf : Nat := 0
@@ -60,7 +60,7 @@ theorem tail : True := trivial
 
     def test_dense_graph_preserves_every_directed_edge_and_label(self):
         names = [f"decl_{i}" for i in range(30)]
-        source = "/-! # Dense graph -/\n/--\n@capture block\n-/\n"
+        source = "/-! # Dense graph -/\n/-!\n@capture block\n-/\n"
         for i, name in enumerate(names):
             source += f"theorem {name} : True := trivial -- " + " ".join(names[:i]) + "\n"
         self.assertEqual(self.render(source + "--myne:end\n"),
@@ -68,7 +68,7 @@ theorem tail : True := trivial
 
     def test_all_unused_definitions_disappear(self):
         names, edges = self.render("""/-! # Dependencies -/
-/--
+/-!
 @capture block
 -/
 def first : Nat := 0
@@ -128,7 +128,7 @@ theorem usesTwin : True := Right.twin
     @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
     def test_elaborated_edges_survive_compaction(self):
         source = """/-! # Dependencies -/
-/--
+/-!
 @capture block
 -/
 def dead : Nat := 0

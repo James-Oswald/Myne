@@ -84,7 +84,13 @@ typedef struct {
 } Buf;
 
 typedef struct {
+    size_t header, end, next;
+} LeanCapture;
+
+typedef struct {
     char *rel, *data, *tex, *appendix_tex;
+    LeanCapture *captures;
+    size_t ncaptures;
     int lean, state, has_boxes, for_tex;
     long long stamp;
 } File;
@@ -93,7 +99,7 @@ typedef struct {
     int kind;
     char *s;
     char *doc_name, *doc_nl, *doc_formula;
-    char *raw_name, *label;
+    char *label;
     int file, capture, declaration_kind;
     size_t source_offset;
     HumanReviewStatus statement_review, proof_review;
@@ -184,7 +190,7 @@ size_t lean_hover_pick(int file, size_t block_end, size_t pos, size_t limit,
                        size_t *first, const char **type, const char **goals);
 int copy_file(const char *src, const char *dst);
 void dependency_collect(void);
-char *lean_syntactic_name(const char *source, size_t n);
+char *lean_next_name(const char *source, size_t n, size_t *cursor);
 int dependency_edge(int from, int to);
 void dependency_elaborate(void);
 void lean_analyze_files(const int *queue, int total, int with_deps);
@@ -214,6 +220,8 @@ int bibliography_at(const char *s, size_t n, size_t i, size_t *end, char **arg);
 int lean_doc_at(const char *s, size_t n, size_t i);
 size_t lean_doc_close(const char *s, size_t n, size_t i);
 size_t lean_skip_non_doc(const char *s, size_t n, size_t i);
+void lean_find_captures(File *f);
+const LeanCapture *lean_capture_at(const File *f, size_t header);
 int document_text_next(const File *f, size_t n, size_t *cursor, size_t *start, size_t *end);
 int include_at(const char *s, size_t n, size_t i, size_t *end, char **arg);
 char *join(const char *a, const char *b);

@@ -992,6 +992,89 @@ assert.deepStrictEqual(mobileHidden(), [false,true,true,true,false]);
         self.assertIn("knuth1984", index)
         self.assertTrue((project / "out/html/custom.css").is_file())
 
+    def test_implicit_capture_keeps_member_docs_in_code_only(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            source = (
+                "/-! # Groups -/\n"
+                "/-! Keep this paragraph outside the group. -/\n"
+                "/-- Before. -/\ndef before := 0\n"
+                "/-! @name Two facts\n@nl A shared statement.\n@proofReview pending\n-/\n"
+                "/-- First member.\n@type invalid\n\\input{missing.lean}\n"
+                "\\bibliography{missing}\n/- Nested. -/\n"
+                "theorem fake : True := trivial\n-/\n"
+                "theorem first : True := trivial\n\n"
+                "/-- @name Second member -/\ntheorem second : True := first\n"
+                "  --myne:end \t\n"
+                "/-- After. -/\ndef after := 1\n"
+            )
+            (base / "main.lean").write_bytes(source.replace("\n", "\r\n").encode())
+            result = run("-i", "main.lean", "-f", "both", cwd=base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("warning:", result.stderr)
+            page = (base / "out/html/index.html").read_text()
+            tex = (base / "out/tex/main.tex").read_text()
+            graph = (base / "out/html/dependencies.html").read_text()
+            self.assertEqual(page.count('class="lean-block '), 3)
+            self.assertIn('class="lean-block theorem"', page)
+            self.assertIn("Proof review: Pending", page)
+            self.assertIn("Review applies to the first declaration only.", page)
+            self.assertIn("Keep this paragraph outside the group.", page)
+            self.assertIn("A shared statement.", page)
+            self.assertNotIn("--myne:end", page)
+            code = page.split('<pre class="lean-code"><code>')[2].split("</code>")[0]
+            for text in ("/-- First member.", "@name Second member", "@type invalid"):
+                self.assertIn(text, code)
+                self.assertNotIn(text, page.replace(code, ""))
+                self.assertNotIn(text, tex)
+                self.assertNotIn(text, graph)
+            self.assertEqual(tex.count(r"\begin{theorem}"), 1)
+            self.assertIn(r"\begin{theorem}[Two facts]", tex)
+            self.assertIn(r"\label{first}", tex)
+            self.assertIn(r"\label{second}", tex)
+            self.assertNotIn(r"\label{fake}", tex)
+            self.assertNotIn(">fake</text>", graph)
+
+    def test_untagged_implicit_capture_warns_once_and_still_renders(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base / "main.lean").write_text(
+                "/-! # Groups -/\n"
+                "/-! A plain paragraph. -/\n"
+                "/-! Untagged group. -/\n"
+                "/-- @name A member -/\ndef first := 0\n\ndef second := first\n"
+                "--myne:end\n"
+                "/-! @name Another group -/\ndef third := 2\n--myne:end"
+            )
+            result = run("-i", "main.lean", "-f", "both", cwd=base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stderr.count("warning:"), 1, result.stderr)
+            self.assertIn("main.lean:3", result.stderr)
+            self.assertIn("no @ tags", result.stderr)
+            page = (base / "out/html/index.html").read_text()
+            self.assertEqual(page.count('class="lean-block def"'), 2)
+            self.assertIn("Untagged group.", page)
+            self.assertIn("Another group", page)
+            self.assertIn("def</span> second", page)
+            tex = (base / "out/tex/main.tex").read_text()
+            self.assertEqual(tex.count(r"\begin{definition}"), 2)
+            self.assertNotIn("A member", tex)
+
+    def test_capture_requires_module_doc_and_matching_marker(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            for source, error in (
+                ("/-- @capture block -/\ndef a := 0\n--myne:end", "/-!"),
+                ("/-! @capture block -/\n--myne:end", "empty"),
+                ("/-! @capture nope -/\ndef a := 0\n--myne:end", "@capture block"),
+                ("def a := 0\n--myne:end", "without a preceding"),
+            ):
+                with self.subTest(source=source):
+                    (base / "main.lean").write_text(source)
+                    result = run("-i", "main.lean", cwd=base)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(error, result.stderr)
+
     def test_capture_marker_ignores_block_comments_and_requires_end(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
@@ -999,9 +1082,12 @@ assert.deepStrictEqual(mobileHidden(), [false,true,true,true,false]);
             source = base / "main.lean"
             source.write_text(
                 "/-! # Capture -/\n"
-                "/--\n@capture block\nA group.\n-/\n"
+                "/-!\n@capture block\nA group.\n-/\n"
                 "def first : Nat := 1\n\n"
                 "/-\n--myne:end\n-/\n"
+                "/-! Inner module comment. -/\n"
+                'def text := r#"a " raw string\n--myne:end\n"#\n'
+                "/-- Member. -/\n"
                 "def second : Nat := 2\n"
                 "--myne:end \t\n"
                 "/-- Later. -/\ndef third : Nat := 3\n"
@@ -1243,7 +1329,7 @@ assert.deepStrictEqual(mobileHidden(), [false,true,true,true,false]);
                 "/-! # Captured References\n"
                 "See \\ref{second}.\n"
                 "-/\n"
-                "/--\n"
+                "/-!\n"
                 "@name A captured pair\n"
                 "@capture block\n"
                 "@nl\n"

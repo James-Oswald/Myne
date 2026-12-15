@@ -2,7 +2,7 @@
 # The Halting Problem
 -/
 
-/--
+/-!
 @name Diagonal Halting Set
 @capture block
 @nl

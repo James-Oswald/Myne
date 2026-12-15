@@ -105,7 +105,7 @@ def successor (n : Nat) := n + 1
 -/
 theorem corollaryExample : True := trivial
 
-/--
+/-!
 @statementReview reviewed
 @capture block
 -/

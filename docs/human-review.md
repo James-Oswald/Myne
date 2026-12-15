@@ -30,8 +30,10 @@ Put each applicable tag on its own line, at most once. A human reviewer marks a
 component `reviewed` after checking it or `changes-requested` if revisions are
 needed. Authors and AI tools should set any component they edit back to
 `pending`, and should not change it to `reviewed` on a human's behalf. The tags
-apply to the first declaration in an `@capture block`. Give declarations
-separate doc comments outside the capture to review each independently.
+on a `/-! ... -/` capture header apply to the first declaration only, even
+when `@capture block` is omitted. Myne displays member `/-- ... -/` comments
+as code and ignores their review tags. To review declarations independently,
+give them separate doc comments outside the capture.
 
 Review status is a source annotation, **not** authenticated approval, a record
 of who made an edit, or evidence that Lean accepted the proof. Myne does not
