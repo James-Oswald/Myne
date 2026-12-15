@@ -1,12 +1,58 @@
 document.addEventListener('DOMContentLoaded',()=>{
   const mathOptions={delimiters:[{left:'$$',right:'$$',display:true},{left:'\\[',right:'\\]',display:true},{left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false}],throwOnError:false};
-  const hasHints=document.querySelector('.lean-hint');
+  const hasHints=document.querySelector('.lean-hint')||document.querySelector('[data-lean-goal-hints]');
   const dependencyGraph=document.querySelector('.dependency-graph');
   const mac=/Mac|iPhone|iPad|iPod/i.test(globalThis.navigator?.userAgentData?.platform||globalThis.navigator?.platform);
   const modified=event=>mac?event.metaKey:event.ctrlKey;
   const opensDefinition=event=>!event.defaultPrevented&&!event.shiftKey&&!event.altKey&&
     (event.type==='keydown'||event.button===0)&&(event.type==='dblclick'||modified(event));
   const shortcutLabel=mac?'Command-click':'Ctrl-click';
+  // Lean emits children before parents. Walk backwards to give each piece
+  // of text its innermost hint and the range of the whole selected term.
+  const renderTerms=(container,text,hints)=>{
+    if(!hints){
+      container.textContent=text;
+      return;
+    }
+    const data=hints.split(' ').map(Number);
+    const ranges=[], pieces=[];
+    let pos=text.length;
+    const emit=start=>{
+      if(start>=pos)return;
+      const piece=text.slice(start,pos);
+      pos=start;
+      const range=ranges.at(-1);
+      const value=range&&piece.trim()&&document.getElementById('lean-value-'+data[0]+'-'+range.id);
+      if(!value){
+        pieces.push(piece);
+        return;
+      }
+      const span=document.createElement('span');
+      span.className='lean-hint';
+      span.tabIndex=0;
+      span.textContent=piece;
+      Object.assign(span.dataset,value.dataset);
+      span.dataset.leanRange=range.start+' '+range.end;
+      pieces.push(span);
+    };
+    for(let i=data.length-3;i>0;i-=3){
+      const start=data[i],end=data[i+1];
+      if(end>text.length||start>=end)continue; // A field may end in an ellipsis.
+      while(ranges.length&&ranges.at(-1).start>=end){
+        emit(ranges.at(-1).start);
+        ranges.pop();
+      }
+      emit(end);
+      ranges.push({start,end,id:data[i+2]});
+    }
+    while(ranges.length){
+      emit(ranges.at(-1).start);
+      ranges.pop();
+    }
+    emit(0);
+    for(let i=pieces.length-1;i>=0;i--)container.append(pieces[i]);
+  };
+  let dismissWithin=()=>{};
   if(document.querySelector('.lean-step')){
     let stateId=0;
     document.addEventListener('click',event=>{
@@ -23,6 +69,7 @@ document.addEventListener('DOMContentLoaded',()=>{
         owner.setAttribute('aria-expanded','false');
         owner.removeAttribute('aria-controls');
         owner.title='Show proof state';
+        dismissWithin(previous);
         previous.remove();
         if(owner===step)return;
       }
@@ -31,7 +78,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       state.id='lean-state-'+(++stateId);
       state.step=step;
       const goals=document.createElement('span');
-      goals.textContent=step.dataset.leanGoals;
+      renderTerms(goals,step.dataset.leanGoals,step.dataset.leanGoalHints);
       state.append(goals);
       end.after(state);
       step.setAttribute('aria-controls',state.id);
@@ -49,27 +96,25 @@ document.addEventListener('DOMContentLoaded',()=>{
     window.addEventListener('blur',()=>document.documentElement.classList.remove('lean-modifier'));
   }
   if(hasHints){
-    const tooltip=document.createElement('div');
-    tooltip.id='myne-lean-tooltip';
-    tooltip.className='lean-tooltip';
-    tooltip.setAttribute('role','tooltip');
-    tooltip.hidden=true;
-    document.body.append(tooltip);
-    let active=null, hideTimer=0;
-    const hint=element=>element instanceof Element?element.closest('.lean-hint'):null;
-    // One Lean term may be split into several spans by more specific operands.
-    // Its byte range is comparable directly, even for Unicode or CRLF source.
-    let underlined=[];
-    const clearUnderline=()=>{
-      window.CSS?.highlights?.delete('myne-term');
-      for(const el of underlined)el.classList.remove('lean-active');
-      underlined=[];
+    const stack=[];
+    let timer, restoring=false;
+    const hint=el=>el instanceof Element?el.closest('.lean-hint'):null;
+    const depthOf=el=>stack.findIndex(entry=>entry.box.contains(el))+1;
+    const makeBox=depth=>{
+      const box=document.createElement('div');
+      box.id='myne-lean-tooltip'+(depth?'-'+depth:'');
+      box.className='lean-tooltip';
+      box.setAttribute('role','tooltip');
+      box.hidden=true;
+      document.body.append(box);
+      return box;
     };
+    const root=makeBox(0);
+    // Source terms use byte ranges and printed terms use DOM string offsets.
+    // Siblings within one field always share the same coordinate system.
     const underline=target=>{
-      clearUnderline();
       const [start,end]=target.dataset.leanRange.split(' ').map(Number);
       const inside=el=>{
-        // An inline proof can split a single term, e.g. (by assumption).
         if(el?.classList.contains('lean-step'))return true;
         if(!el?.dataset.leanRange)return false;
         const [a,b]=el.dataset.leanRange.split(' ').map(Number);
@@ -82,135 +127,200 @@ document.addEventListener('DOMContentLoaded',()=>{
         const range=document.createRange();
         range.setStartBefore(first);
         range.setEndAfter(last);
-        CSS.highlights.set('myne-term',new Highlight(range));
-      }else{
-        for(let el=first;el;el=el.nextElementSibling){
-          underlined.push(el);
-          el.classList.add('lean-active');
-          if(el===last)break;
-        }
+        const highlights=CSS.highlights;
+        if(!highlights.has('myne-term'))highlights.set('myne-term',new Highlight());
+        const terms=highlights.get('myne-term');
+        terms.add(range);
+        return ()=>terms.delete(range);
+      }
+      const marked=[];
+      for(let el=first;el;el=el.nextElementSibling){
+        marked.push(el);
+        el.classList.add('lean-active');
+        if(el===last)break;
+      }
+      return ()=>marked.forEach(el=>el.classList.remove('lean-active'));
+    };
+    const closeTo=depth=>{
+      clearTimeout(timer);
+      while(stack.length>depth){
+        const {target,box,clear}=stack.pop();
+        clear();
+        target.removeAttribute('aria-describedby');
+        if(box===root)box.hidden=true;
+        else box.remove();
       }
     };
-    const hide=()=>{
-      clearUnderline();
-      clearTimeout(hideTimer);
-      if(active)active.removeAttribute('aria-describedby');
-      active=null;
-      tooltip.hidden=true;
+    dismissWithin=element=>{
+      if(stack.length&&element.contains(stack[0].target))closeTo(0);
     };
     const place=()=>{
-      if(!active)return;
-      const anchor=active.getBoundingClientRect();
       const edge=8;
-      if(anchor.bottom<0||anchor.top>window.innerHeight||!active.getClientRects().length){
-        hide();
-        return;
+      let top=Infinity,bottom=0;
+      for(const [i,{target,box}] of stack.entries()){
+        const anchor=target.getBoundingClientRect();
+        if(anchor.bottom<0||anchor.top>window.innerHeight||!target.getClientRects().length){
+          closeTo(i);
+          return;
+        }
+        // Prefer the outside of the entire open column. On small screens
+        // overlap earlier boxes only as needed to keep the trigger visible.
+        const width=box.offsetWidth, height=box.offsetHeight;
+        const maxX=window.innerWidth-width-edge, maxY=window.innerHeight-height-edge;
+        let x=anchor.left, y=anchor.top-height-edge;
+        if(y<edge)y=anchor.bottom+edge;
+        if(i){
+          const parent=stack[i-1].box.getBoundingClientRect();
+          const above=parent.top-height-edge, below=parent.bottom+edge;
+          if(above>=edge&&parent.top<=top+1)y=above;
+          else if(below<=maxY&&parent.bottom>=bottom-1)y=below;
+          else if(parent.right+edge<=maxX){x=parent.right+edge;y=anchor.top;}
+          else if(parent.left-width-edge>=edge){x=parent.left-width-edge;y=anchor.top;}
+        }
+        box.style.left=Math.max(edge,Math.min(x,maxX))+'px';
+        y=Math.max(edge,Math.min(y,maxY));
+        box.style.top=y+'px';
+        top=Math.min(top,y);
+        bottom=Math.max(bottom,y+height);
       }
-      tooltip.style.left=Math.max(edge,Math.min(anchor.left,window.innerWidth-tooltip.offsetWidth-edge))+'px';
-      const above=anchor.top-tooltip.offsetHeight-edge;
-      tooltip.style.top=Math.max(edge,above>=edge?above:Math.min(anchor.bottom+edge,
-        window.innerHeight-tooltip.offsetHeight-edge))+'px';
     };
     const show=target=>{
-      clearTimeout(hideTimer);
-      if(active===target)return;
-      if(active)active.removeAttribute('aria-describedby');
-      active=target;
-      underline(target);
-      tooltip.replaceChildren();
-      tooltip.scrollTop=0;
+      clearTimeout(timer);
+      const depth=depthOf(target);
+      if(stack[depth]?.target===target)return;
+      closeTo(depth);
+      const box=depth?makeBox(depth):root;
+      stack.push({target,box,clear:underline(target)});
+      box.replaceChildren();
+      box.scrollTop=0;
       const signature=document.createElement('dl');
-      const field=(label,value)=>{
+      const field=(label,value,hints)=>{
         const title=document.createElement('dt');
         title.textContent=label;
         const text=document.createElement('dd');
-        text.textContent=value.trim();
+        renderTerms(text,value,hints);
         signature.append(title,text);
         return text;
       };
-      if(target.dataset.leanExpr){
-        field('Expression',target.dataset.leanExpr).className='lean-expression';
+      const data=target.dataset;
+      if(data.leanExpr){
+        field('Expression',data.leanExpr,data.leanExprHints).className='lean-expression';
       }
-      field('Type',target.dataset.leanType);
-      tooltip.append(signature);
-      const template=target.dataset.leanDoc&&document.getElementById(target.dataset.leanDoc);
+      field('Type',data.leanType,data.leanTypeHints);
+      box.append(signature);
+      const template=data.leanDoc&&document.getElementById(data.leanDoc);
       if(template?.content){
         const doc=document.createElement('div');
         doc.className='lean-hover-doc';
         doc.append(template.content.cloneNode(true));
-        tooltip.append(doc);
+        box.append(doc);
         if(window.renderMathInElement&&!doc.querySelector('.lean-plain-doc'))renderMathInElement(doc,mathOptions);
       }
-      if(target.dataset.leanDef){
+      if(data.leanDef){
         const shortcut=document.createElement('div');
         shortcut.className='lean-shortcut';
         shortcut.textContent='Double-click or '+shortcutLabel+' to go to definition';
-        tooltip.append(shortcut);
+        box.append(shortcut);
       }
-      target.setAttribute('aria-describedby',tooltip.id);
-      tooltip.hidden=false;
+      target.setAttribute('aria-describedby',box.id);
+      box.hidden=false;
       place();
     };
-    const hideSoon=()=>{clearTimeout(hideTimer);hideTimer=setTimeout(hide,160);};
     const goToDefinition=event=>{
       if(!opensDefinition(event))return;
       const destination=hint(event.target)?.dataset.leanDef;
       if(!destination)return;
       event.preventDefault();
       if(event.type==='dblclick')window.getSelection()?.removeAllRanges();
-      hide();
+      closeTo(0);
       window.location.assign(destination);
     };
-    document.addEventListener('click',goToDefinition);
+    document.addEventListener('click',event=>{
+      if(depthOf(event.target)&&event.target.closest('a'))closeTo(0);
+      else goToDefinition(event);
+    });
     document.addEventListener('dblclick',goToDefinition);
     document.addEventListener('pointerover',event=>{
       const target=hint(event.target);
-      if(target&&hint(event.relatedTarget)!==target)show(target);
-    });
-    document.addEventListener('pointerout',event=>{
-      const target=hint(event.target);
-      if(target===active&&target&&hint(event.relatedTarget)!==target&&document.activeElement!==target)hideSoon();
-    });
-    tooltip.addEventListener('pointerenter',()=>clearTimeout(hideTimer));
-    tooltip.addEventListener('pointerleave',()=>{
-      if(active!==document.activeElement&&!tooltip.contains(document.activeElement))hideSoon();
-    });
-    document.addEventListener('focusin',event=>{
-      const target=hint(event.target);
-      // Fragment navigation focuses the definition. Keep the surrounding proof visible.
-      if(target&&!target.matches(':target'))show(target);
-    });
-    document.addEventListener('focusout',event=>{
-      if(!active||tooltip.contains(event.relatedTarget)||event.relatedTarget===active)return;
-      if(event.target===active||tooltip.contains(event.target))hide();
-    });
-    document.addEventListener('keydown',event=>{
-      if(event.key==='Enter')goToDefinition(event);
-      if(!active)return;
-      if(event.key==='Escape'){
-        if(tooltip.contains(event.target))active.focus({preventScroll:true});
-        hide();
-      }else if(event.key==='Tab'){
-        // A long expression scrolls independently so its type stays visible.
-        const expression=tooltip.querySelector('.lean-expression');
-        const scrollable=expression&&expression.scrollHeight>expression.clientHeight;
-        const links=tooltip.querySelectorAll('a[href]');
-        const first=scrollable?expression:links[0];
-        const last=links.length?links[links.length-1]:expression;
-        if(first&&!event.shiftKey&&event.target===active){
-          event.preventDefault();
-          if(scrollable)expression.tabIndex=0;
-          first.focus();
-        }else if(first&&event.shiftKey&&event.target===first){
-          event.preventDefault();
-          active.focus({preventScroll:true});
-        }else if(event.target===last&&!event.shiftKey){
-          // Continue in source order after leaving the tooltip.
-          active.focus({preventScroll:true});
-        }
+      const depth=depthOf(event.target);
+      if(!depth&&!target)return;
+      clearTimeout(timer);
+      if(target&&hint(event.relatedTarget)!==target){
+        // Cross a sibling or the gap between boxes without replacing
+        // the branch before the pointer reaches the next box.
+        if(stack[depth]&&stack[depth].target!==target)timer=setTimeout(()=>show(target),130);
+        else show(target);
       }
     });
-    tooltip.addEventListener('click',event=>{if(event.target.closest('a'))hide();});
+    document.addEventListener('pointerout',event=>{
+      if(!stack.length)return;
+      const depth=depthOf(event.target);
+      const target=hint(event.target);
+      if(!depth&&!target)return;
+      if(hint(event.relatedTarget)===target&&target)return;
+      clearTimeout(timer);
+      const next=depthOf(event.relatedTarget);
+      if(next>depth)return;
+      timer=setTimeout(()=>{
+        const focus=document.activeElement;
+        const pinned=stack.findIndex(entry=>entry.target===focus)+1;
+        closeTo(Math.max(next,pinned,depthOf(focus)));
+      },220);
+    });
+    document.addEventListener('focusin',event=>{
+      if(restoring)return;
+      const target=hint(event.target);
+      if(target&&!target.matches(':target'))show(target);
+      else closeTo(depthOf(event.target));
+    });
+    document.addEventListener('focusout',event=>{
+      if(!restoring&&!event.relatedTarget)closeTo(0);
+    });
+    const returnFocus=target=>{
+      restoring=true;
+      target.focus({preventScroll:true});
+      restoring=false;
+    };
+    const stops=box=>{
+      const expression=box.querySelector('.lean-expression');
+      const scrollable=expression&&expression.scrollHeight>expression.clientHeight;
+      const items=box.querySelectorAll('.lean-hint, a[href]');
+      if(scrollable)expression.tabIndex=0;
+      return {first:scrollable?expression:items[0],last:items.length?items[items.length-1]:expression};
+    };
+    document.addEventListener('keydown',event=>{
+      if(event.key==='Enter')goToDefinition(event);
+      if(!stack.length)return;
+      const {target,box}=stack.at(-1);
+      if(event.key==='Escape'){
+        if(box.contains(event.target))returnFocus(target);
+        closeTo(stack.length-1);
+      }else if(event.key==='Tab'){
+        if(!event.shiftKey&&event.target===target){
+          const {first}=stops(box);
+          if(first){
+            event.preventDefault();
+            first.focus();
+            return;
+          }
+        }
+        // Boxes live at the end of the document. Resume source order
+        // after the last child, even when it is itself a hover target.
+        let from=event.target;
+        for(let i=stack.length-1;i>=0;i--){
+          const entry=stack[i];
+          const {first,last}=stops(entry.box);
+          if(event.shiftKey&&from===first){
+            event.preventDefault();
+            returnFocus(entry.target);
+            closeTo(i+1);
+            return;
+          }
+          if(!event.shiftKey&&from===last)from=entry.target;
+        }
+        if(from!==event.target)returnFocus(from);
+      }
+    });
     document.addEventListener('scroll',place,true);
     window.addEventListener('resize',place);
   }

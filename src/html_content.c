@@ -1327,7 +1327,7 @@ static void text_html(const char *s) {
 typedef struct {
     int file;
     size_t origin, end, first;
-    const char *type;
+    size_t value, start;
 } CodeHover;
 
 static void code_text(Buf *b, const char *s, size_t start, size_t end,
@@ -1339,30 +1339,24 @@ static void code_text(Buf *b, const char *s, size_t start, size_t end,
             next = lean_hover_pick(hover->file, hover->end, hover->origin + i,
                                    hover->origin + end, &hover->first, &span)
                        - hover->origin;
-            if (span.type && (span.type != hover->type || s[i] == '\n' || s[i] == '\r')) {
+            if (span.value && (span.value != hover->value || s[i] == '\n' || s[i] == '\r')) {
                 size_t p = i;
                 while (p < next && isspace((unsigned char)s[p])) p++;
-                if (p == next) span.type = NULL;
+                if (p == next) span.value = 0;
             }
         }
-        if (span.type != hover->type) {
-            if (hover->type) add(b, "</span>");
-            if (span.type) {
+        if (span.value != hover->value || span.start != hover->start) {
+            if (hover->value) add(b, "</span>");
+            if (span.value) {
                 add(b, "<span class=lean-hint tabindex=\"0\"");
                 char range[88];
                 snprintf(range, sizeof(range), " data-lean-range=\"%zu %zu\"", span.start, span.end);
                 add(b, range);
-                if (span.doc) lean_hover_doc_ref(b, hover->file, span.doc, span.binder);
-                if (span.expr) {
-                    add(b, " data-lean-expr=\"");
-                    escape(b, span.expr);
-                    ch(b, '"');
-                }
-                add(b, " data-lean-type=\"");
-                escape(b, span.type);
-                add(b, "\">");
+                lean_hover_attrs(b, hover->file, span.value, span.doc, span.binder);
+                ch(b, '>');
             }
-            hover->type = span.type;
+            hover->start = span.start;
+            hover->value = span.value;
         }
         if (syntax_class) {
             add(b, "<span class=");
@@ -1372,12 +1366,14 @@ static void code_text(Buf *b, const char *s, size_t start, size_t end,
         escape_n(b, s + i, next - i);
         if (syntax_class) add(b, "</span>");
         if (span.step_goals) {
-            if (hover->type) add(b, "</span>");
-            hover->type = NULL;
+            if (hover->value) add(b, "</span>");
+            hover->value = 0;
             add(b, "<button type=button class=lean-step aria-expanded=false "
                    "aria-label=\"Proof state\" title=\"Show proof state\" data-lean-goals=\"");
             escape(b, span.step_goals);
-            add(b, "\"></button>");
+            ch(b, '"');
+            lean_hover_ranges(b, hover->file, " data-lean-goal-hints=\"", span.goal_ranges);
+            add(b, "></button>");
         }
         i = next;
     }
@@ -1420,7 +1416,7 @@ static void code_html(const char *s, int segment) {
         code_text(b, s, i, j, syntax_class, &hover);
         i = j;
     }
-    if (hover.type) add(b, "</span>");
+    if (hover.value) add(b, "</span>");
     add(b, "</code></pre>");
 }
 

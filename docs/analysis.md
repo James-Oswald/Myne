@@ -58,8 +58,10 @@ Select it again to collapse the state. You can leave several lines open
 to compare steps. When tactics share a line, their arrows switch between
 states below that line. With an arrow focused, press Enter or Space.
 
-Hover over a Lean term or focus it with Tab. The underline marks the
-selected expression. Hovering over `∧` in `P ∧ Q` underlines the entire
+Hover over a Lean term or focus it with Tab. This works in the proof
+itself and in an expanded proof state, including hypothesis names, their
+types, local values and the goal. The underline marks the selected
+expression. Hovering over `∧` in `P ∧ Q` underlines the entire
 conjunction and shows **Expression** `And P Q` and **Type** `Prop`.
 Hovering over `P` selects just `P`.
 
@@ -69,6 +71,12 @@ In the [logic example](../examples/showcase/Chapters/Logic.lean), hover
 over `⟶` in `(A ⋏ B) ⟶ (B ⋏ A)` to see
 `Propositional.Formula.impl (A ⋏ B) (B ⋏ A)`. Hover over the second `⋏`
 to see `Propositional.Formula.conj B A`. Both have type `Formula`.
+
+You can also hover over terms in a tooltip's **Type** or **Expression**
+to open another tooltip. In the proof of `swapConj`, expand the arrow
+after `have h`. Hover over `h`, then over `⋏` in its type, then over
+`Formula` in the next tooltip. Tab moves into a tooltip, Shift+Tab from
+its first item returns to the term, and Escape closes one level at a time.
 
 Long expressions scroll within the tooltip so you can still see their type.
 With the term focused, press Tab to enter a scrollable expression and use

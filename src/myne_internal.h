@@ -189,13 +189,14 @@ void lean_hover_parse_line(char *line, int file);
 void lean_hover_sort(int file);
 size_t lean_hover_start(int file, size_t start);
 typedef struct {
-    const char *type, *expr, *step_goals;
-    size_t start, end, doc;
+    const char *step_goals, *goal_ranges;
+    size_t start, end, doc, value;
     int binder;
 } HoverSpan;
 size_t lean_hover_pick(int file, size_t block_end, size_t pos, size_t limit,
                        size_t *first, HoverSpan *span);
-void lean_hover_doc_ref(Buf *b, int file, size_t doc, int binder);
+void lean_hover_attrs(Buf *b, int file, size_t value, size_t doc, int binder);
+void lean_hover_ranges(Buf *b, int file, const char *attr, const char *ranges);
 void lean_hover_render_docs(void);
 int lean_doc_hover(Buf *name, Buf *body, const char *text);
 void hover_doc_html(Buf *b, const char *text);

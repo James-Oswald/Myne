@@ -1,10 +1,16 @@
 #include "myne_internal.h"
 
 typedef struct {
-    size_t start, end, order, doc;
-    char *text, *expr;
+    size_t start, end, order, doc, value;
+    char *goals, *ranges;
     unsigned char tactic, binder, synthetic_head;
 } HoverHint;
+
+typedef struct {
+    size_t doc;
+    char *type, *expr, *type_ranges, *expr_ranges;
+    unsigned char used[MAX_PAGES];
+} HoverValue;
 
 typedef struct {
     char *text, *module, *name;
@@ -18,6 +24,8 @@ typedef struct {
     char *module;
     HoverDoc *docs;
     size_t ndocs, doc_cap;
+    HoverValue *values;
+    size_t nvalues, value_cap;
     HoverHint *hints;
     size_t len, cap;
 } HoverFile;
@@ -41,10 +49,17 @@ void lean_hover_clear(void) {
     for (int file = 0; file < nfiles; file++) {
         HoverFile *entries = &hover_files[file];
         for (size_t i = 0; i < entries->len; i++) {
-            free(entries->hints[i].text);
-            free(entries->hints[i].expr);
+            free(entries->hints[i].goals);
+            free(entries->hints[i].ranges);
         }
         free(entries->hints);
+        for (size_t i = 0; i < entries->nvalues; i++) {
+            free(entries->values[i].type);
+            free(entries->values[i].expr);
+            free(entries->values[i].type_ranges);
+            free(entries->values[i].expr_ranges);
+        }
+        free(entries->values);
         for (size_t i = 0; i < entries->ndocs; i++) {
             free(entries->docs[i].text);
             free(entries->docs[i].module);
@@ -62,8 +77,8 @@ static int read_offset(char **cursor, size_t *value) {
     char *end;
     errno = 0;
     unsigned long long offset = strtoull(*cursor, &end, 10);
-    if (errno || *end != '\t' || (size_t)offset != offset) return 0;
-    *cursor = end + 1;
+    if (errno || (*end && *end != '\t') || (size_t)offset != offset) return 0;
+    *cursor = *end ? end + 1 : end;
     *value = (size_t)offset;
     return 1;
 }
@@ -82,6 +97,18 @@ static char *decode(const char *data) {
     }
     *write = 0;
     return decoded;
+}
+
+static char *read_field(char **cursor) {
+    char *s = *cursor;
+    char *end = strchr(s, '\t');
+    if (end) {
+        *end = 0;
+        *cursor = end + 1;
+    } else {
+        *cursor = s + strlen(s);
+    }
+    return *s ? decode(s) : NULL;
 }
 
 /* These records come from the separate helper output file, not Lean stdout. */
@@ -115,6 +142,23 @@ void lean_hover_parse_line(char *line, int file) {
         entries->docs[entries->ndocs++] = doc;
         return;
     }
+    if (!strncmp(data, "value\t", 6)) {
+        data += 6;
+        size_t doc;
+        if (!read_offset(&data, &doc) || doc > entries->ndocs) return;
+        if (entries->nvalues == entries->value_cap) {
+            entries->value_cap = entries->value_cap ? 2 * entries->value_cap : 64;
+            entries->values = realloc(entries->values, entries->value_cap * sizeof(*entries->values));
+            if (!entries->values) exit(2);
+        }
+        HoverValue *v = &entries->values[entries->nvalues++];
+        *v = (HoverValue){.doc = doc};
+        v->type = read_field(&data);
+        v->expr = read_field(&data);
+        v->type_ranges = read_field(&data);
+        v->expr_ranges = read_field(&data);
+        return;
+    }
     int tactic = 0, binder = 0, synthetic_head = 0;
     if (!strncmp(data, "tactic\t", 7)) {
         tactic = 1;
@@ -130,9 +174,10 @@ void lean_hover_parse_line(char *line, int file) {
     } else {
         return;
     }
-    size_t start, end, doc;
+    size_t start, end, value;
     if (!read_offset(&data, &start) || !read_offset(&data, &end) || end <= start ||
-        !read_offset(&data, &doc) || doc > entries->ndocs || !*data)
+        !read_offset(&data, &value) || value > entries->nvalues ||
+        (tactic ? !*data : !value))
         return;
     if (entries->len == entries->cap) {
         entries->cap = entries->cap ? entries->cap * 2 : 64;
@@ -140,13 +185,17 @@ void lean_hover_parse_line(char *line, int file) {
         if (!hints) exit(2);
         entries->hints = hints;
     }
-    char *expr = strchr(data, '\t');
-    if (expr) *expr++ = 0;
-    entries->hints[entries->len] = (HoverHint){
-        .start = start, .end = end, .order = entries->len, .doc = doc,
-        .text = decode(data), .expr = expr && *expr ? decode(expr) : NULL,
+    HoverHint *hint = &entries->hints[entries->len];
+    *hint = (HoverHint){
+        .start = start, .end = end, .order = entries->len, .value = value,
         .tactic = tactic, .binder = binder, .synthetic_head = synthetic_head,
     };
+    if (tactic) {
+        hint->goals = read_field(&data);
+        hint->ranges = read_field(&data);
+    } else {
+        hint->doc = entries->values[value - 1].doc;
+    }
     entries->len++;
 }
 
@@ -209,8 +258,8 @@ void lean_hover_sort(int file) {
                 a->doc = b->doc;
                 a->binder = b->binder;
             }
-            free(b->text);
-            free(b->expr);
+            free(b->goals);
+            free(b->ranges);
         } else {
             entries->hints[keep++] = *b;
         }
@@ -257,10 +306,12 @@ size_t lean_hover_pick(int file, size_t block_end, size_t pos, size_t limit,
         span->end = term->end;
         span->doc = term->doc;
         span->binder = term->binder;
-        span->type = term->text;
-        span->expr = term->expr;
+        span->value = term->value;
     }
-    if (tactic && tactic->end == limit) span->step_goals = tactic->text;
+    if (tactic && tactic->end == limit) {
+        span->step_goals = tactic->goals;
+        span->goal_ranges = tactic->ranges;
+    }
     return limit;
 }
 
@@ -277,7 +328,7 @@ static int capture_for(const HoverDoc *doc) {
     return -1;
 }
 
-void lean_hover_doc_ref(Buf *b, int file, size_t id, int binder) {
+static void lean_hover_doc_ref(Buf *b, int file, size_t id, int binder) {
     HoverDoc *doc = &hover_files[file].docs[id - 1];
     if (doc->alias) doc = &hover_files[file].docs[doc->alias - 1];
     if (binder && !doc->destination) {
@@ -313,6 +364,46 @@ void lean_hover_doc_ref(Buf *b, int file, size_t id, int binder) {
     else
         snprintf(attr, sizeof(attr), " data-lean-doc=\"lean-doc-%d-%zu\"", file, id);
     add(b, attr);
+}
+
+/* Each triple gives a UTF-16 range and an earlier value in this file.
+   Record which nested hovers the page needs, including those in goals. */
+void lean_hover_ranges(Buf *b, int file, const char *attr, const char *ranges) {
+    if (!ranges) return;
+    HoverFile *entries = &hover_files[file];
+    const char *p = ranges;
+    while (*p) {
+        unsigned long long id = 0;
+        for (int i = 0; i < 3; i++) {
+            if (*p++ != ' ' || !isdigit((unsigned char)*p)) return;
+            char *end;
+            id = strtoull(p, &end, 10);
+            p = end;
+        }
+        if (!id || id > entries->nvalues) return;
+        entries->values[id - 1].used[current] = 1;
+    }
+    char number[24];
+    snprintf(number, sizeof(number), "%d", file);
+    add(b, attr);
+    add(b, number);
+    add(b, ranges);
+    ch(b, '"');
+}
+
+void lean_hover_attrs(Buf *b, int file, size_t value, size_t doc, int binder) {
+    const HoverValue *v = &hover_files[file].values[value - 1];
+    if (doc) lean_hover_doc_ref(b, file, doc, binder);
+    if (v->expr) {
+        add(b, " data-lean-expr=\"");
+        escape(b, v->expr);
+        ch(b, '"');
+    }
+    add(b, " data-lean-type=\"");
+    if (v->type) escape(b, v->type);
+    ch(b, '"');
+    lean_hover_ranges(b, file, " data-lean-type-hints=\"", v->type_ranges);
+    lean_hover_ranges(b, file, " data-lean-expr-hints=\"", v->expr_ranges);
 }
 
 /* Match imports by defining module and fully qualified name. Graph nodes
@@ -357,9 +448,25 @@ static void resolve_links(int page, Buf *body) {
 /* Members with no local comment share the same formatted block on a page.
    Wait until all chapters have been rendered so later captures have titles. */
 void lean_hover_render_docs(void) {
+    int saved = current;
     for (int page = 0; page < npages; page++) {
+        current = page;
         unsigned char emitted[MAX_SEGS] = {0};
         Buf *b = &pages[page].body;
+        /* Parents follow children in the records. A reverse pass emits each
+           reachable value once, even when several states share its type. */
+        for (int file = 0; file < nfiles; file++) {
+            HoverFile *entries = &hover_files[file];
+            for (size_t id = entries->nvalues; id; id--) {
+                HoverValue *v = &entries->values[id - 1];
+                if (!v->used[page]) continue;
+                char tag[80];
+                snprintf(tag, sizeof(tag), "<template id=\"lean-value-%d-%zu\"", file, id);
+                add(b, tag);
+                lean_hover_attrs(b, file, id, v->doc, 0);
+                add(b, "></template>");
+            }
+        }
         resolve_links(page, b);
         for (int file = 0; file < nfiles; file++) {
             HoverFile *entries = &hover_files[file];
@@ -384,4 +491,5 @@ void lean_hover_render_docs(void) {
             }
         }
     }
+    current = saved;
 }
