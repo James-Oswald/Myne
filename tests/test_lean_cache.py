@@ -1,6 +1,7 @@
 """Real Lake/Lean integration checks for worker reuse and cache invalidation."""
 from pathlib import Path
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -117,6 +118,11 @@ class LeanCacheTests(unittest.TestCase):
         self.assertIn("An imported comment.", uses)
         self.assertIn('<strong class=lean-doc-title>Arithmetic</strong>Shared numbers.', uses)
         self.assertIn('<div class=math>$$1 + 1 = 2$$</div>', uses)
+        source = (html / "section-002.html").read_text()
+        for name in ("described", "grouped"):
+            link = re.search(r'data-lean-def="section-002.html#([^"]+)"[^>]*>' + name + '</span>', uses)
+            self.assertIsNotNone(link, name)
+            self.assertRegex(source, r'id="' + link[1] + r'"[^>]*>' + name + '</span>')
 
     def test_import_rebuild_invalidates_only_its_consumer(self):
         self.source("A", imports="import Shared\n", value="sharedValue")

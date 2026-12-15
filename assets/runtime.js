@@ -1,6 +1,22 @@
 document.addEventListener('DOMContentLoaded',()=>{
   const mathOptions={delimiters:[{left:'$$',right:'$$',display:true},{left:'\\[',right:'\\]',display:true},{left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false}],throwOnError:false};
-  if(document.querySelector('.lean-hint')){
+  const hasHints=document.querySelector('.lean-hint');
+  const dependencyGraph=document.querySelector('.dependency-graph');
+  const mac=/Mac|iPhone|iPad|iPod/i.test(globalThis.navigator?.userAgentData?.platform||globalThis.navigator?.platform);
+  const modified=event=>mac?event.metaKey:event.ctrlKey;
+  const opensDefinition=event=>!event.defaultPrevented&&!event.shiftKey&&!event.altKey&&
+    (event.type==='keydown'||event.button===0)&&(event.type==='dblclick'||modified(event));
+  const shortcutLabel=mac?'Command-click':'Ctrl-click';
+  if(hasHints||dependencyGraph){
+    const updateModifier=event=>{
+      document.documentElement.classList.toggle('lean-modifier',modified(event));
+    };
+    document.addEventListener('keydown',updateModifier);
+    document.addEventListener('keyup',updateModifier);
+    document.addEventListener('pointerover',updateModifier);
+    window.addEventListener('blur',()=>document.documentElement.classList.remove('lean-modifier'));
+  }
+  if(hasHints){
     const tooltip=document.createElement('div');
     tooltip.id='myne-lean-tooltip';
     tooltip.className='lean-tooltip';
@@ -85,11 +101,28 @@ document.addEventListener('DOMContentLoaded',()=>{
         tooltip.append(doc);
         if(window.renderMathInElement&&!doc.querySelector('.lean-plain-doc'))renderMathInElement(doc,mathOptions);
       }
+      if(target.dataset.leanDef){
+        const shortcut=document.createElement('div');
+        shortcut.className='lean-shortcut';
+        shortcut.textContent='Double-click or '+shortcutLabel+' to go to definition';
+        tooltip.append(shortcut);
+      }
       target.setAttribute('aria-describedby',tooltip.id);
       tooltip.hidden=false;
       place();
     };
     const hideSoon=()=>{clearTimeout(hideTimer);hideTimer=setTimeout(hide,160);};
+    const goToDefinition=event=>{
+      if(!opensDefinition(event))return;
+      const destination=hint(event.target)?.dataset.leanDef;
+      if(!destination)return;
+      event.preventDefault();
+      if(event.type==='dblclick')window.getSelection()?.removeAllRanges();
+      hide();
+      window.location.assign(destination);
+    };
+    document.addEventListener('click',goToDefinition);
+    document.addEventListener('dblclick',goToDefinition);
     document.addEventListener('pointerover',event=>{
       const target=hint(event.target);
       if(target&&hint(event.relatedTarget)!==target)show(target);
@@ -102,12 +135,17 @@ document.addEventListener('DOMContentLoaded',()=>{
     tooltip.addEventListener('pointerleave',()=>{
       if(active!==document.activeElement&&!tooltip.contains(document.activeElement))hideSoon();
     });
-    document.addEventListener('focusin',event=>{const target=hint(event.target);if(target)show(target);});
+    document.addEventListener('focusin',event=>{
+      const target=hint(event.target);
+      // Fragment navigation focuses the definition. Keep the surrounding proof visible.
+      if(target&&!target.matches(':target'))show(target);
+    });
     document.addEventListener('focusout',event=>{
       if(!active||tooltip.contains(event.relatedTarget)||event.relatedTarget===active)return;
       if(event.target===active||tooltip.contains(event.target))hide();
     });
     document.addEventListener('keydown',event=>{
+      if(event.key==='Enter')goToDefinition(event);
       if(!active)return;
       if(event.key==='Escape'){
         if(tooltip.contains(event.target))active.focus({preventScroll:true});
@@ -194,8 +232,9 @@ document.addEventListener('DOMContentLoaded',()=>{
       try{localStorage.setItem('myne-theme',theme)}catch(_){}
     });
   }
-  const dependencyGraph=document.querySelector('.dependency-graph');
   if(dependencyGraph){
+    const shortcut=document.querySelector('.graph-shortcut');
+    if(shortcut)shortcut.textContent=shortcutLabel;
     const nodeElements=[...dependencyGraph.querySelectorAll('.dependency-node')];
     const edgeElements=[...dependencyGraph.querySelectorAll('.dependency-edge')];
     const toolbar=document.querySelector('.dependency-toolbar');
@@ -704,28 +743,30 @@ document.addEventListener('DOMContentLoaded',()=>{
       suppressPointerClick=moved&&!cancelled;
       drag=null;
       if(dependencyGraph.hasPointerCapture(event.pointerId))dependencyGraph.releasePointerCapture(event.pointerId);
-      if(anchor&&!moved&&!cancelled){selectedAnchor=anchor;showHover(anchor,event);}
+      if(anchor&&!moved&&!cancelled&&!modified(event)){selectedAnchor=anchor;showHover(anchor,event);}
     };
     dependencyGraph.addEventListener('pointerup',event=>endDrag(event,false));
     dependencyGraph.addEventListener('pointercancel',event=>endDrag(event,true));
-    dependencyGraph.addEventListener('click',event=>{
-      if(event.detail>0&&suppressPointerClick){event.preventDefault();event.stopPropagation();suppressPointerClick=false;return;}
-      if(event.detail===0)return; // Keep keyboard activation of declaration links.
+    const activateNode=event=>{
+      if(event.detail>0&&suppressPointerClick){event.preventDefault();event.stopPropagation();return;}
       const anchor=event.target.closest('.dependency-link');
-      if(anchor){
+      if(!anchor)return;
+      if(opensDefinition(event)){
+        event.preventDefault();
+        window.location.assign(anchor.getAttribute('href'));
+      }else if(event.type==='click'&&event.detail>0){
+        // Keep native keyboard activation of declaration links.
         event.preventDefault();
         selectedAnchor=anchor;
         showHover(anchor,event);
       }
-    },true);
-    dependencyGraph.addEventListener('dblclick',event=>{
-      const anchor=event.target.closest('.dependency-link');
-      if(anchor){event.preventDefault();window.location.assign(anchor.getAttribute('href'));}
-    },true);
+    };
+    dependencyGraph.addEventListener('click',activateNode,true);
+    dependencyGraph.addEventListener('dblclick',activateNode,true);
     document.addEventListener('keydown',event=>{
       if(event.key==='Escape'){selectedAnchor=null;clearHover();}
     });
-    for(const node of nodes)node.element.parentElement.setAttribute('aria-label',`Select ${node.element.querySelector('.dependency-name').textContent}; right-click or press Escape to clear selection`);
+    for(const node of nodes)node.element.parentElement.setAttribute('aria-label',`Select ${node.element.querySelector('.dependency-name').textContent}. Double-click or ${shortcutLabel} to open its declaration. Press Escape to clear selection.`);
   }
   if(document.body.dataset.live==='1'){
     let prior=null;

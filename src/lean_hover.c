@@ -3,13 +3,14 @@
 typedef struct {
     size_t start, end, order, doc;
     char *text;
-    int tactic;
+    int tactic, binder;
 } HoverHint;
 
 typedef struct {
-    char *text;
-    size_t line; /* With a nonzero line, text names the defining module. */
-    int capture;
+    char *text, *module, *name;
+    size_t line, alias;
+    char *destination;
+    int capture, resolved;
     unsigned char used[MAX_PAGES];
 } HoverDoc;
 
@@ -23,12 +24,30 @@ typedef struct {
 
 static HoverFile hover_files[MAX_FILES];
 
+/* Insert destinations only after we know which declarations actually rendered. */
+typedef struct {
+    size_t offset;
+    HoverDoc *doc;
+} HoverLink;
+
+static struct {
+    HoverLink *links;
+    size_t len, cap;
+} pending[MAX_PAGES];
+
 void lean_hover_clear(void) {
+    for (int i = 0; i < npages; i++) free(pending[i].links);
+    memset(pending, 0, sizeof(pending));
     for (int file = 0; file < nfiles; file++) {
         HoverFile *entries = &hover_files[file];
         for (size_t i = 0; i < entries->len; i++) free(entries->hints[i].text);
         free(entries->hints);
-        for (size_t i = 0; i < entries->ndocs; i++) free(entries->docs[i].text);
+        for (size_t i = 0; i < entries->ndocs; i++) {
+            free(entries->docs[i].text);
+            free(entries->docs[i].module);
+            free(entries->docs[i].name);
+            free(entries->docs[i].destination);
+        }
         free(entries->docs);
         free(entries->module);
         *entries = (HoverFile){0};
@@ -70,25 +89,38 @@ void lean_hover_parse_line(char *line, int file) {
         entries->module = decode(data + 7);
         return;
     }
-    if (!strncmp(data, "doc\t", 4)) {
-        data += 4;
-        size_t row;
-        if (!read_offset(&data, &row)) return;
+    if (!strncmp(data, "doc\t", 4) || !strcmp(data, "local")) {
+        HoverDoc doc = {.capture = -1};
+        if (*data == 'd') {
+            data += 4;
+            if (!read_offset(&data, &doc.line)) return;
+            char *name = strchr(data, '\t');
+            if (!name) return;
+            *name++ = 0;
+            char *comment = strchr(name, '\t');
+            if (!comment) return;
+            *comment++ = 0;
+            doc.module = decode(data);
+            doc.name = decode(name);
+            if (*comment) doc.text = decode(comment);
+        }
         if (entries->ndocs == entries->doc_cap) {
             entries->doc_cap = entries->doc_cap ? entries->doc_cap * 2 : 32;
             entries->docs = realloc(entries->docs, entries->doc_cap * sizeof(*entries->docs));
             if (!entries->docs) exit(2);
         }
-        entries->docs[entries->ndocs++] = (HoverDoc){decode(data), row, -1, {0}};
+        entries->docs[entries->ndocs++] = doc;
         return;
     }
-    int tactic;
+    int tactic = 0, binder = 0;
     if (!strncmp(data, "tactic\t", 7)) {
         tactic = 1;
         data += 7;
     } else if (!strncmp(data, "term\t", 5)) {
-        tactic = 0;
         data += 5;
+    } else if (!strncmp(data, "binder\t", 7)) {
+        binder = 1;
+        data += 7;
     } else {
         return;
     }
@@ -102,7 +134,7 @@ void lean_hover_parse_line(char *line, int file) {
         if (!hints) exit(2);
         entries->hints = hints;
     }
-    entries->hints[entries->len] = (HoverHint){start, end, entries->len, doc, decode(data), tactic};
+    entries->hints[entries->len] = (HoverHint){start, end, entries->len, doc, decode(data), tactic, binder};
     entries->len++;
 }
 
@@ -156,7 +188,13 @@ void lean_hover_sort(int file) {
         HoverHint *a = &entries->hints[keep - 1], *b = &entries->hints[i];
         if (a->start == b->start && a->end == b->end && a->tactic == b->tactic) {
             /* Keep the innermost type, even when only the outer node names a constant. */
-            if (!a->doc) a->doc = b->doc;
+            if (a->binder && b->binder && a->doc && b->doc && a->doc != b->doc) {
+                /* Lean may introduce the same parameter again in the body. */
+                entries->docs[b->doc - 1].alias = a->doc;
+            } else if (!a->doc || (b->binder && !a->binder)) {
+                a->doc = b->doc;
+                a->binder = b->binder;
+            }
             free(b->text);
         } else {
             entries->hints[keep++] = *b;
@@ -203,6 +241,7 @@ size_t lean_hover_pick(int file, size_t block_end, size_t pos, size_t limit,
         span->start = range->start;
         span->end = range->end;
         span->doc = range->doc;
+        span->binder = range->binder;
         span->type = term ? term->text : NULL;
         span->goals = tactic ? tactic->text : NULL;
     }
@@ -217,24 +256,86 @@ static int capture_for(const HoverDoc *doc) {
         if (!box->capture || doc->line < box->first_line || doc->line > box->last_line)
             continue;
         const char *module = hover_files[box->file].module;
-        if (module && !strcmp(module, doc->text)) return i;
+        if (module && !strcmp(module, doc->module)) return i;
     }
     return -1;
 }
 
-void lean_hover_doc_ref(Buf *b, int file, size_t id) {
+void lean_hover_doc_ref(Buf *b, int file, size_t id, int binder) {
     HoverDoc *doc = &hover_files[file].docs[id - 1];
-    if (doc->line) {
+    if (doc->alias) doc = &hover_files[file].docs[doc->alias - 1];
+    if (binder && !doc->destination) {
+        char anchor[64];
+        snprintf(anchor, sizeof(anchor), "lean-def-%d-%zu", file, id);
+        add(b, " id=\"");
+        add(b, anchor);
+        ch(b, '"');
+        Buf url = {0};
+        add(&url, pages[current].slug);
+        ch(&url, '#');
+        add(&url, anchor);
+        doc->destination = url.s;
+    } else if (!binder) {
+        if (pending[current].len == pending[current].cap) {
+            size_t cap = pending[current].cap ? 2 * pending[current].cap : 64;
+            HoverLink *links = realloc(pending[current].links, cap * sizeof(*links));
+            if (!links) exit(2);
+            pending[current].links = links;
+            pending[current].cap = cap;
+        }
+        pending[current].links[pending[current].len++] = (HoverLink){b->n, doc};
+    }
+    if (!doc->text) {
+        if (!doc->line) return;
         if (doc->capture == -1) doc->capture = capture_for(doc) + 1;
         if (!doc->capture) return;
     }
     doc->used[current] = 1;
     char attr[64];
-    if (doc->line)
+    if (!doc->text)
         snprintf(attr, sizeof(attr), " data-lean-doc=\"lean-group-%d\"", doc->capture);
     else
         snprintf(attr, sizeof(attr), " data-lean-doc=\"lean-doc-%d-%zu\"", file, id);
     add(b, attr);
+}
+
+/* Match imports by defining module and fully qualified name. Graph nodes
+   cannot serve as targets here: pruning can remove a visible declaration. */
+static const char *destination(HoverDoc *doc) {
+    if (doc->destination || doc->resolved || !doc->module) return doc->destination;
+    doc->resolved = 1;
+    for (int i = 0; i < nfiles; i++) {
+        HoverFile *file = &hover_files[i];
+        if (!file->module || strcmp(doc->module, file->module)) continue;
+        for (size_t j = 0; j < file->ndocs; j++) {
+            const HoverDoc *other = &file->docs[j];
+            if (other->destination && other->name && !strcmp(other->name, doc->name)) {
+                doc->destination = xstrdup(other->destination);
+                return doc->destination;
+            }
+        }
+    }
+    return NULL;
+}
+
+static void resolve_links(int page, Buf *body) {
+    Buf out = {0};
+    size_t start = 0;
+    for (size_t i = 0; i < pending[page].len; i++) {
+        HoverLink link = pending[page].links[i];
+        const char *url = destination(link.doc);
+        if (!url) continue;
+        addn(&out, body->s + start, link.offset - start);
+        add(&out, " data-lean-def=\"");
+        escape(&out, url);
+        ch(&out, '"');
+        start = link.offset;
+    }
+    if (out.n) {
+        addn(&out, body->s + start, body->n - start);
+        free(body->s);
+        *body = out;
+    }
 }
 
 /* Members with no local comment share the same formatted block on a page.
@@ -243,13 +344,14 @@ void lean_hover_render_docs(void) {
     for (int page = 0; page < npages; page++) {
         unsigned char emitted[MAX_SEGS] = {0};
         Buf *b = &pages[page].body;
+        resolve_links(page, b);
         for (int file = 0; file < nfiles; file++) {
             HoverFile *entries = &hover_files[file];
             for (size_t i = 0; i < entries->ndocs; i++) {
                 HoverDoc *doc = &entries->docs[i];
                 if (!doc->used[page]) continue;
                 char tag[80];
-                if (doc->line) {
+                if (!doc->text) {
                     int index = doc->capture - 1;
                     if (emitted[index]) continue;
                     emitted[index] = 1;

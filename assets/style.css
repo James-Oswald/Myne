@@ -287,6 +287,7 @@ body[data-graph-page] .site-header { flex: 0 0 auto; }
 .dependency-arrow { fill: #59697a; }
 .dependency-link { text-decoration: none; }
 .dependency-node { cursor: grab; }
+.lean-modifier .dependency-node { cursor: pointer; }
 .dependency-link[data-dragging="1"] .dependency-node { cursor: grabbing; }
 .dependency-graph[data-panning="1"] { cursor: grabbing; }
 .dependency-node rect { stroke-width: 1.8; vector-effect: non-scaling-stroke; }
@@ -536,6 +537,13 @@ body[data-style=hutter] .lean-code { background: transparent; }
 ::highlight(myne-term) { text-decoration: underline dotted; }
 .lean-active { text-decoration: underline dotted; text-underline-offset: 0.16em; }
 .lean-hint:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.lean-modifier [data-lean-def] { cursor: pointer; }
+.lean-hint:target {
+    scroll-margin-block: 30vh;
+    background: #ecac394d;
+    border-radius: 0.15em;
+}
+.lean-shortcut { margin-top: 0.55rem; font: 0.78rem system-ui, sans-serif; opacity: 0.8; }
 .lean-tooltip {
     position: fixed;
     z-index: 40;

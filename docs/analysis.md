@@ -8,8 +8,9 @@ declarations in the book. Myne repeatedly removes definitions with no
 dependents, retaining lemmas, theorems and corollaries. Cycles are grouped.
 
 Hover over a node to see its direct dependencies, name, statement and
-formula. Click to keep the selection, double-click to open the declaration,
-and press Escape or right-click to clear the selection.
+formula. Click once to keep the selection. Press Escape or right-click to
+clear it. To open the declaration, **double-click** the node or use
+**Ctrl-click** on Windows or Linux and **Command-click** on macOS.
 
 - **Layered** orders declarations by dependency depth. **Section panels**
   places each section in a labeled grid.
@@ -54,6 +55,13 @@ code. These features apply only to the HTML part of a build.
 Hover over a term or focus it with Tab. The underline marks the expression
 whose type Lean inferred. For example, hovering over `∧` in `P ∧ Q`
 underlines the entire conjunction. Hovering over `P` selects just `P`.
+
+The same controls work in Lean code. **Double-click** a term to jump to its
+definition, or use **Ctrl-click** on Windows or Linux and **Command-click**
+on macOS. With a term focused, use the same modifier
+with Enter. The shortcut appears when Lean can locate the declaration or
+local variable in the rendered document. Use the browser's Back button
+to return to the proof.
 
 The tooltip shows the declaration's own doc comment when available,
 including comments from imported modules. Myne renders the title, statement,

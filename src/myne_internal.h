@@ -191,10 +191,11 @@ size_t lean_hover_start(int file, size_t start);
 typedef struct {
     const char *type, *goals;
     size_t start, end, doc;
+    int binder;
 } HoverSpan;
 size_t lean_hover_pick(int file, size_t block_end, size_t pos, size_t limit,
                        size_t *first, HoverSpan *span);
-void lean_hover_doc_ref(Buf *b, int file, size_t doc);
+void lean_hover_doc_ref(Buf *b, int file, size_t doc, int binder);
 void lean_hover_render_docs(void);
 int lean_doc_hover(Buf *name, Buf *body, const char *text);
 void hover_doc_html(Buf *b, const char *text);

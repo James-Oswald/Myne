@@ -9,26 +9,38 @@ private def encode (s : String) : String :=
 -- Emit each constant's documentation once per file. An undocumented constant
 -- can still belong to a captured group in another chapter of the document.
 private structure HoverDocs where
-  ids : NameMap Nat := {}
+  ids : NameMap (Nat × Option Nat) := {}
+  locals : NameMap Nat := {}
   count : Nat := 0
 
+-- A constant's source position identifies its defining occurrence, even for
+-- constructors and notation. Keep its module and name for imported uses.
 private def docId (out : IO.FS.Handle) (env : Environment) (docs : IO.Ref HoverDocs)
-    (name : Name) : IO Nat := do
-  if let some id := (← docs.get).ids.find? name then return id
-  let mut id := 0
-  -- Request the comment itself, without the editor's generated spelling guide.
+    (map : FileMap) (name : Name) : IO (Nat × Option Nat) := do
+  if let some entry := (← docs.get).ids.find? name then return entry
   let doc := (← findSimpleDocString? env name).getD "" |>.trimAscii
-  if !doc.isEmpty then
-    id := (← docs.get).count + 1
-    out.putStrLn s!"MYNE_HOVER\tdoc\t0\t{encode doc.toString}"
-  else if let some ranges := declRangeExt.find? env name <|>
-      declRangeExt.find? (level := .server) env name then
+  let ranges := declRangeExt.find? env name <|> declRangeExt.find? (level := .server) env name
+  let mut id := 0
+  let mut offset := none
+  if !doc.isEmpty || ranges.isSome then
     let mod := match env.getModuleIdxFor? name with
       | some idx => env.header.moduleNames[idx]!
       | none => env.mainModule
+    let mut line := 0
+    if let some r := ranges then
+      line := r.selectionRange.pos.line
+      if mod == env.mainModule then offset := some (map.ofPosition r.selectionRange.pos).byteIdx
     id := (← docs.get).count + 1
-    out.putStrLn s!"MYNE_HOVER\tdoc\t{ranges.selectionRange.pos.line}\t{encode mod.toString}"
-  docs.modify fun d => { ids := d.ids.insert name id, count := max id d.count }
+    out.putStrLn s!"MYNE_HOVER\tdoc\t{line}\t{encode mod.toString}\t{encode name.toString}\t{encode doc.toString}"
+  docs.modify fun d => { d with ids := d.ids.insert name (id, offset), count := max id d.count }
+  return (id, offset)
+
+-- Local variables are identified by Lean, never by their printed spelling.
+private def localId (out : IO.FS.Handle) (docs : IO.Ref HoverDocs) (fvar : FVarId) : IO Nat := do
+  if let some id := (← docs.get).locals.find? fvar.name then return id
+  let id := (← docs.get).count + 1
+  out.putStrLn "MYNE_HOVER\tlocal"
+  docs.modify fun d => { d with locals := d.locals.insert fvar.name id, count := id }
   return id
 
 -- Notation elaborates to an application. Recursive references still appear
@@ -53,18 +65,24 @@ private def writeInfo (out : IO.FS.Handle) (env : Environment) (docs : IO.Ref Ho
       if ti.expr.isSyntheticSorry then pure none else
       let type ← ti.runMetaM ctx do
         Meta.ppExpr (← instantiateMVars (← Meta.inferType ti.expr))
-      pure (some ("term", type.pretty, termName? ctx ti))
+      pure (some (type.pretty, some ti))
     | .ofTacticInfo ti =>
       if ti.elaborator == `Lean.Elab.Tactic.evalWithAnnotateState then pure none else
       let goals ← ({ ctx with mctx := ti.mctxAfter } : ContextInfo).ppGoals ti.goalsAfter
-      pure (some ("tactic", goals.pretty, none))
+      pure (some (goals.pretty, none))
     | _ => pure none
     catch _ => pure none -- Some backtracked terms no longer have enough context for printing.
-  if let some (kind, contents, name?) := data then
+  if let some (contents, term?) := data then
     if contents.utf8ByteSize <= 8192 then
-      let id ← match name? with
-        | some name => docId out env docs name
-        | none => pure 0
+      let (kind, id) ← match term? with
+        | some ti => do
+          if let some name := termName? ctx ti then
+            let (id, offset) ← docId out env docs ctx.fileMap name
+            pure (if offset == some range.start.byteIdx then "binder" else "term", id)
+          else if let .fvar fvar := ti.expr.consumeMData then
+            pure (if ti.isBinder then "binder" else "term", ← localId out docs fvar)
+          else pure ("term", 0)
+        | none => pure ("tactic", 0)
       out.putStrLn s!"MYNE_HOVER\t{kind}\t{range.start.byteIdx}\t{range.stop.byteIdx}\t{id}\t{encode contents}"
 
 -- The executable and manifest are tracked separately. Only Git checkouts pinned
@@ -157,6 +175,7 @@ private def analyze (dir : System.FilePath) (mode : String) (cacheInputs : Bool)
     let docs ← IO.mkRef ({} : HoverDocs)
     out.putStrLn s!"MYNE_HOVER\tmodule\t{encode mainModule.toString}"
     for tree in state.commandState.infoState.trees do
+      docs.modify fun d => { d with locals := {} }
       tree.visitM' (m := IO) (postNode := fun ctx info _ =>
         writeInfo out state.commandState.env docs ctx info)
   if mode != "hover" then

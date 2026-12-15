@@ -131,6 +131,14 @@ class MyneTests(unittest.TestCase):
                     start, end = map(int, attrs["data-lean-range"].split())
                     conjunctions.append(raw[start:end].decode())
             self.assertEqual(conjunctions, ["α ∧ α", "True ∧ True"])
+            # Even with CRLF and multibyte characters, each local use jumps
+            # to its own parameter and the theorem use to its declaration.
+            for name in ("keep", "α", "a"):
+                hits = [attrs for attrs, text in document.hints if text.strip() == name]
+                self.assertIn("id", hits[0])
+                self.assertEqual(hits[1]["data-lean-def"], "index.html#" + hits[0]["id"])
+            self.assertTrue(all("data-lean-def" not in attrs for attrs, text in document.hints
+                                if text.strip() in ("id", "True", "∧")))
 
             config.write_text('root = "Main.lean"\n[web]\nleanHover = true\n')
             configured = run(cwd=base)
@@ -193,6 +201,72 @@ class MyneTests(unittest.TestCase):
             self.assertIsNone(doc_for("outside"))
             self.assertIsNone(doc_for("member"))
             self.assertNotIn('Described in <a', html)
+            # Two declarations with the same short name in different groups
+            # and a shadowing parameter must all resolve to distinct targets.
+            targets = set()
+            for name in ("First.member", "Second.member", "member"):
+                match = re.search(r'data-lean-def="index.html#([^"]+)"[^>]*>'
+                                  + re.escape(name) + '</span>', uses)
+                self.assertIsNotNone(match, name)
+                self.assertRegex(html, r'id="' + match[1] + r'"[^>]*>member</span>')
+                targets.add(match[1])
+            self.assertEqual(len(targets), 3)
+            self.assertNotRegex(uses, r'data-lean-def="[^"]+"[^>]*>outside</span>')
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required")
+    def test_definition_double_click_and_platform_modifier(self) -> None:
+        script = r"""
+const assert = require('assert');
+const runtime = require('fs').readFileSync(process.argv[1], 'utf8');
+for (const platform of ['Win32', 'MacIntel']) {
+  const listeners = {}, visits = [];
+  class Element {
+    dataset = {};
+    closest() { return this; }
+    setAttribute() {}
+    addEventListener() {}
+  }
+  const term = new Element();
+  const document = {
+    body: {dataset:{}, append() {}},
+    documentElement: {classList:{toggle() {}}},
+    createElement: () => new Element(),
+    querySelector: selector => selector === '.lean-hint' ? term : null,
+    querySelectorAll: () => [],
+    addEventListener: (name, fn) => (listeners[name] ??= []).push(fn)
+  };
+  let cleared = 0;
+  const window = {
+    addEventListener() {}, location:{assign:url=>visits.push(url)},
+    getSelection:()=>({removeAllRanges(){cleared++;}})
+  };
+  require('vm').runInNewContext(runtime, {window, document, Element, navigator:{platform}, clearTimeout});
+  listeners.DOMContentLoaded[0]();
+  const dispatch = (name, props) => {
+    const event = {type:name, target:term, button:0, preventDefault(){this.defaultPrevented=true}, ...props};
+    for(const listener of listeners[name])listener(event);
+    return !!event.defaultPrevented;
+  };
+  const modifier = platform === 'MacIntel' ? {metaKey:true} : {ctrlKey:true};
+  assert(!dispatch('click', modifier));
+  assert(!dispatch('dblclick', {}));
+  term.dataset.leanDef = 'section-002.html#lean-def-2-9';
+  assert(!dispatch('click', {}));
+  assert(!dispatch('click', platform === 'MacIntel' ? {ctrlKey:true} : {metaKey:true}));
+  assert(!dispatch('click', {...modifier, button:2}));
+  assert(!dispatch('dblclick', {shiftKey:true}));
+  assert(dispatch('dblclick', {}));
+  assert.strictEqual(cleared, 1);
+  assert(dispatch('click', modifier));
+  assert(dispatch('keydown', {...modifier, key:'Enter'}));
+  assert.deepStrictEqual(visits, Array(3).fill(term.dataset.leanDef));
+}
+"""
+        result = subprocess.run(
+            [shutil.which("node"), "-e", script, str(REPO / "assets/runtime.js")],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_tex_bibliography_failure_reports_line_and_refreshes_html(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
