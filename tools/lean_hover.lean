@@ -18,7 +18,9 @@ private structure HoverDocs where
 private def docId (out : IO.FS.Handle) (env : Environment) (docs : IO.Ref HoverDocs)
     (map : FileMap) (name : Name) : IO (Nat × Option Nat) := do
   if let some entry := (← docs.get).ids.find? name then return entry
-  let doc := (← findSimpleDocString? env name).getD "" |>.trimAscii
+  let raw := (← findSimpleDocString? env name).getD ""
+  let doc ← if raw.contains "lean-manual://" then rewriteManualLinks raw else pure raw
+  let doc := doc.trimAscii
   let ranges := declRangeExt.find? env name <|> declRangeExt.find? (level := .server) env name
   let mut id := 0
   let mut offset := none

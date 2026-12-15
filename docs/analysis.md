@@ -87,7 +87,12 @@ including comments from imported modules. Myne renders the title, statement,
 math and proof of an [annotated comment](declarations.md). Members of a
 [capture block](declarations.md#capture-blocks) inherit the block description
 unless they have their own `/-- ... -/` comment.
-Press Tab from the focused term to reach a link or Escape to close the tooltip.
+
+The tooltip renders Markdown links to HTTP and HTTPS addresses in Lean
+and Mathlib comments. Hover over `Nat` to follow the **GMP** link. Myne also
+resolves Lean's `lean-manual://` links using the project's Lean toolchain.
+Press Tab to move through the links and on to the next term, or Escape
+to close the tooltip.
 
 To make `--lean-analysis` the default for a project, set both options in
 `myne.toml` as follows.

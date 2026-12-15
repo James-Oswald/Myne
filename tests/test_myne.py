@@ -202,6 +202,48 @@ class MyneTests(unittest.TestCase):
             self.assertIn("data-lean-goals", page.read_text(encoding="utf-8"))
 
     @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
+    def test_lean_hover_markdown_links(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base / "myne.toml").write_text('root = "Main.lean"\n')
+            (base / "Main.lean").write_text(
+                "/-- A library (usually [GMP](https://gmplib.org/)).\n"
+                "See [`x[i] < y` & <more>]\n  (http://example.org/a_(b)?x=1&y=2#ref).\n"
+                "`[literal](https://example.org/)` and [L/K](x).\n"
+                "```lean\n-- [literal](https://example.org/)\n```\n"
+                "[unsafe](javascript:alert(1)) [unfinished](https://example.org/ -/\n"
+                "def exampleValue := 1\n"
+            )
+            result = run("--lean-hover", cwd=base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            html = (base / "out/html/index.html").read_text()
+            for wrapper in ('"lean-doc"', 'lean-plain-doc'):
+                doc = re.search(fr'<div class={wrapper}>\s*(A library.*?)</div>', html, re.S)
+                self.assertIsNotNone(doc, wrapper)
+                self.assertIn('(usually <a href="https://gmplib.org/">GMP</a>).', doc[1])
+                self.assertIn('<a href="http://example.org/a_(b)?x=1&amp;y=2#ref">'
+                              '<code>x[i] &lt; y</code> &amp; &lt;more&gt;</a>.', doc[1])
+                self.assertIn('<code>[literal](https://example.org/)</code> and [L/K](x).', doc[1])
+                self.assertIn('[unsafe](javascript:alert(1)) [unfinished](https://example.org/', doc[1])
+                self.assertEqual(doc[1].count("<a "), 2)
+
+    def test_markdown_links_in_lean_prose_without_elaboration(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base / "myne.toml").write_text('root = "Main.lean"\n')
+            (base / "Main.lean").write_text(
+                "/-! See [the guide](https://example.org/guide). -/\n"
+                "/-- @nl [Details](https://example.org/a%20b) about $[f](x)$. -/\n"
+                "def exampleValue := 1\n"
+            )
+            result = run(cwd=base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            html = (base / "out/html/index.html").read_text()
+            self.assertIn('See <a href="https://example.org/guide">the guide</a>.', html)
+            self.assertIn('<a href="https://example.org/a%20b">Details</a> about '
+                          '<span class=math>$[f](x)$</span>.', html)
+
+    @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
     def test_lean_hover_capture_defaults_and_local_overrides(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)

@@ -861,12 +861,110 @@ static void list_html(Buf *b, const char *s, size_t n, int kind, int depth) {
     add(b, kind == 1 ? "</ul>" : "</ol>");
 }
 
-/* Interpret the supported inline TeX commands and math delimiters. */
-static void render_inline(Buf *b, const char *s, size_t n, int depth, int hover) {
+/* Backtick spans are literal, even when they contain Markdown links. While
+   scanning a label, skip the same spans without emitting them yet. */
+static size_t doc_code_html(Buf *b, const char *s, size_t n, int tex_quotes) {
+    size_t ticks = 1;
+    while (ticks < n && s[ticks] == '`') ticks++;
+    if (tex_quotes && ticks == 2) {
+        add(b, "&ldquo;");
+        return ticks;
+    }
+    for (size_t i = ticks; i < n;) {
+        if (s[i] == '\n' && ticks < 3) break;
+        if (s[i] != '`') {
+            i++;
+            continue;
+        }
+        size_t end = i + 1;
+        while (end < n && s[end] == '`') end++;
+        if (end - i == ticks) {
+            if (b) {
+                add(b, "<code>");
+                escape_n(b, s + ticks, i - ticks);
+                add(b, "</code>");
+            }
+            return end;
+        }
+        i = end;
+    }
+    if (b) addn(b, s, ticks);
+    return ticks;
+}
+
+/* Accept web links only. Mathlib also uses e.g. [L/K](x) as mathematical
+   notation, and imported comments must not introduce executable URLs. */
+static size_t doc_link_html(Buf *b, const char *s, size_t n) {
+    size_t close = 1;
+    while (close < n && s[close] != ']') {
+        if (s[close] == '[') return 0;
+        if (s[close] == '`') close += doc_code_html(NULL, s + close, n - close, 0);
+        else close++;
+    }
+    if (close == 1 || close == n) return 0;
+    size_t url = close + 1;
+    /* Long links in Mathlib sometimes wrap before the opening parenthesis. */
+    if (url < n && s[url] == '\r') url++;
+    if (url < n && s[url] == '\n') {
+        url++;
+        while (url < n && (s[url] == ' ' || s[url] == '\t')) url++;
+    }
+    if (url == n || s[url] != '(') return 0;
+    url++;
+    size_t host;
+    if (n - url >= 8 && !strncasecmp(s + url, "https://", 8)) host = url + 8;
+    else if (n - url >= 7 && !strncasecmp(s + url, "http://", 7)) host = url + 7;
+    else return 0;
+    if (host == n || strchr("/?#", s[host])) return 0;
+
+    /* Parentheses in a DOI or a Wikipedia article title belong to the URL. */
+    size_t end = host, depth = 0;
+    for (; end < n; end++) {
+        unsigned char c = s[end];
+        if (c <= ' ' || c == 127 || strchr("\"<>\\", c)) return 0;
+        if (c == '(') depth++;
+        if (c == ')') {
+            if (!depth) break;
+            depth--;
+        }
+    }
+    if (end == host || end == n) return 0;
+    add(b, "<a href=\"");
+    escape_n(b, s + url, end - url);
+    add(b, "\">");
+    for (size_t i = 1; i < close;) {
+        if (s[i] == '`') i += doc_code_html(b, s + i, close - i, 0);
+        else escape_n(b, s + i++, 1);
+    }
+    add(b, "</a>");
+    return end + 1;
+}
+
+typedef enum { PROSE, FORMATTED_HOVER, PLAIN_HOVER } InlineMode;
+
+/* Plain Lean documentation shares links and code spans with document prose,
+   but its contents must never be interpreted as TeX commands. */
+static void render_inline(Buf *b, const char *s, size_t n, int depth, InlineMode mode) {
     if (depth > 16) {
         return;
     }
+    int hover = mode == FORMATTED_HOVER;
     for (size_t i = 0; i < n;) {
+        if (s[i] == '`') {
+            i += doc_code_html(b, s + i, n - i, mode != PLAIN_HOVER);
+            continue;
+        }
+        if (s[i] == '[' && (!i || (s[i - 1] != '!' && s[i - 1] != '\\'))) {
+            size_t used = doc_link_html(b, s + i, n - i);
+            if (used) {
+                i += used;
+                continue;
+            }
+        }
+        if (mode == PLAIN_HOVER) {
+            escape_n(b, s + i++, 1);
+            continue;
+        }
         if (s[i] == '%' && (i == 0 || s[i - 1] != '\\')) {
             while (i < n && s[i] != '\n') {
                 i++;
@@ -931,7 +1029,7 @@ static void render_inline(Buf *b, const char *s, size_t n, int depth, int hover)
             /* A preview must never register labels, notes, or new page content. */
             if (hover && has && !strcmp(cmd, "footnote")) {
                 add(b, " (");
-                render_inline(b, arg, strlen(arg), depth + 1, hover);
+                render_inline(b, arg, strlen(arg), depth + 1, mode);
                 ch(b, ')');
             } else if (hover && has && (!strcmp(cmd, "cite") || !strcmp(cmd, "citet"))) {
                 ch(b, '[');
@@ -950,7 +1048,7 @@ static void render_inline(Buf *b, const char *s, size_t n, int depth, int hover)
                 ref_placeholder(b, trim(arg), !strcmp(cmd, "cref"), 1);
             } else if (has && (!strcmp(cmd, "textit") || !strcmp(cmd, "textbf"))) {
                 add(b, !strcmp(cmd, "textit") ? "<em>" : "<strong>");
-                render_inline(b, arg, strlen(arg), depth + 1, hover);
+                render_inline(b, arg, strlen(arg), depth + 1, mode);
                 add(b, !strcmp(cmd, "textit") ? "</em>" : "</strong>");
             } else if (has && (!strcmp(cmd, "cite") || !strcmp(cmd, "citet"))) {
                 cite_group_html(b, arg, !strcmp(cmd, "citet"));
@@ -1033,11 +1131,6 @@ static void render_inline(Buf *b, const char *s, size_t n, int depth, int hover)
             i = j;
             continue;
         }
-        if (i + 1 < n && s[i] == '`' && s[i + 1] == '`') {
-            add(b, "&ldquo;");
-            i += 2;
-            continue;
-        }
         if (i + 1 < n && s[i] == '\'' && s[i + 1] == '\'') {
             add(b, "&rdquo;");
             i += 2;
@@ -1049,7 +1142,7 @@ static void render_inline(Buf *b, const char *s, size_t n, int depth, int hover)
 }
 
 static void inline_html(Buf *b, const char *s, size_t n, int depth) {
-    render_inline(b, s, n, depth, 0);
+    render_inline(b, s, n, depth, PROSE);
 }
 
 int structural(const char *name) {
@@ -1463,7 +1556,7 @@ void formatted_hover_html(Buf *b, const char *title, const char *body) {
     }
     if (body && *body) {
         char *mapped = replace_map(body);
-        render_inline(b, mapped, strlen(mapped), 0, 1);
+        render_inline(b, mapped, strlen(mapped), 0, FORMATTED_HOVER);
         free(mapped);
     }
 }
@@ -1472,22 +1565,7 @@ void hover_doc_html(Buf *b, const char *text) {
     Buf title = {0}, body = {0};
     if (!lean_doc_hover(&title, &body, text)) {
         add(b, "<div class=lean-plain-doc>");
-        /* Ordinary Lean comments frequently mark inline terms with backticks. */
-        while (*text) {
-            const char *start = strchr(text, '`');
-            if (!start) { escape(b, text); break; }
-            escape_n(b, text, start - text);
-            const char *end = start + 1 + strcspn(start + 1, "`\n");
-            if (*end == '`' && end > start + 1 && end[1] != '`') {
-                add(b, "<code>");
-                escape_n(b, start + 1, end - start - 1);
-                add(b, "</code>");
-                text = end + 1;
-            } else {
-                text = start + strspn(start, "`");
-                addn(b, start, text - start);
-            }
-        }
+        render_inline(b, text, strlen(text), 0, PLAIN_HOVER);
         add(b, "</div>");
     } else {
         formatted_hover_html(b, title.s, body.s);
