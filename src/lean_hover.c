@@ -3,7 +3,7 @@
 typedef struct {
     size_t start, end, order, doc, value;
     char *goals, *ranges;
-    unsigned char tactic, binder, synthetic_head;
+    unsigned char tactic, binder, synthetic_head, application;
 } HoverHint;
 
 typedef struct {
@@ -159,12 +159,15 @@ void lean_hover_parse_line(char *line, int file) {
         v->expr_ranges = read_field(&data);
         return;
     }
-    int tactic = 0, binder = 0, synthetic_head = 0;
+    int tactic = 0, binder = 0, synthetic_head = 0, application = 0;
     if (!strncmp(data, "tactic\t", 7)) {
         tactic = 1;
         data += 7;
     } else if (!strncmp(data, "term\t", 5)) {
         data += 5;
+    } else if (!strncmp(data, "app\t", 4)) {
+        application = 1;
+        data += 4;
     } else if (!strncmp(data, "head\t", 5)) {
         synthetic_head = 1;
         data += 5;
@@ -189,6 +192,7 @@ void lean_hover_parse_line(char *line, int file) {
     *hint = (HoverHint){
         .start = start, .end = end, .order = entries->len, .value = value,
         .tactic = tactic, .binder = binder, .synthetic_head = synthetic_head,
+        .application = application,
     };
     if (tactic) {
         hint->goals = read_field(&data);
@@ -249,6 +253,7 @@ void lean_hover_sort(int file) {
     for (size_t i = 1; i < entries->len; i++) {
         HoverHint *a = &entries->hints[keep - 1], *b = &entries->hints[i];
         if (a->start == b->start && a->end == b->end && a->tactic == b->tactic) {
+            a->application |= b->application;
             /* Keep the innermost expression and type together, even when
              * only the outer node names a constant. */
             if (a->binder && b->binder && a->doc && b->doc && a->doc != b->doc) {
@@ -276,6 +281,31 @@ size_t lean_hover_start(int file, size_t start) {
         else hi = mid;
     }
     return lo;
+}
+
+/* In "R a b" every visible character already belongs to a smaller term.
+ * Keep the whole application's byte range and value for formula hovers.
+ * Tactic arguments are outside the statement and can be very large. */
+void lean_hover_apps(Buf *b, int file, size_t first, size_t end) {
+    HoverFile *entries = &hover_files[file];
+    size_t tactic_end = 0;
+    int opened = 0;
+    for (size_t i = first; i < entries->len; i++) {
+        const HoverHint *hint = &entries->hints[i];
+        if (hint->start >= end) break;
+        if (hint->tactic && hint->end > tactic_end) tactic_end = hint->end;
+        if (!hint->application || hint->end > end || hint->end <= tactic_end) continue;
+        char data[88];
+        if (!opened) {
+            snprintf(data, sizeof(data), " data-lean-apps=\"%d", file);
+            add(b, data);
+            opened = 1;
+        }
+        snprintf(data, sizeof(data), " %zu %zu %zu", hint->start, hint->end, hint->value);
+        add(b, data);
+        entries->values[hint->value - 1].used[current] = 1;
+    }
+    if (opened) ch(b, '"');
 }
 
 /* Types cover a range. Proof states belong only at the end of a step. */

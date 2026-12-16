@@ -110,6 +110,61 @@ resolves Lean's `lean-manual://` links using the project's Lean toolchain.
 Press Tab to move through the links and on to the next term, or Escape
 to close the tooltip.
 
+### Experimental formula hovers
+
+With `--lean-hover` or `--lean-analysis`, try this declaration in a Lean file.
+
+```lean
+/--
+@name Identity
+@formula $$A \rightarrow A$$
+-/
+theorem identityExample (A : Prop) : A -> A := fun a => a
+```
+
+Hover over either `A` in the rendered formula to see its Lean type, `Prop`.
+Hover over the arrow to underline the whole implication. In a nested
+formula such as `$A \to B \to A$`, the second arrow selects just `B → A`.
+When the matching Lean term has documentation or a definition link, you
+can inspect it or jump to it using the same mouse controls as in the code.
+
+Myne compares the visible math with Lean expressions in the same
+declaration block. Hover over the function name or operator to inspect
+the entire application, including its result type. Hover over an argument
+to inspect that argument alone. The order and grouping of arguments matter.
+
+| LaTeX | Lean | Hover over |
+| --- | --- | --- |
+| `R(a,b)` | `R a b` | `R` |
+| `R(f(a),b)` | `R (f a) b` | `R` or `f` |
+| `Arrow(a,b)` | `a -> b` | `Arrow` |
+| `a \to b` | `Arrow a b` | `→` |
+| `\Gamma \vdash A \land B` | `Derives Γ (A ⋏ B)` | `⊢` or `∧` |
+| `\forall A \in \Gamma, A \in \Delta` | `∀ {A}, A ∈ Γ → A ∈ Δ` | `∀` |
+| `\exists x \in S, P(x)` | `∃ x, x ∈ S ∧ P x` | `∃` |
+
+In **Contexts** (Definition 1.3), hover over `∀` to inspect the entire
+quantified statement. Each `∈` selects its own membership claim. Myne
+recognizes explicit and implicit Lean binders, including `(A : Formula)`,
+`{A}` and `⦃A : Formula⦄`. A bounded universal uses an implication in
+Lean, while a bounded existential uses a conjunction.
+
+In the [logic example](../examples/showcase/Chapters/Logic.lean),
+find **Implication** in **The truth lemma**. Hover over the conclusion's
+`D` to see `Propositional.Utils.Agrees Δ v (A ⟶ B)` of type `Prop`.
+Hover over the arrow inside the last argument to see
+`Propositional.Formula.impl A B` of type `Formula`.
+
+Myne recognizes common logical, set and arithmetic symbols and numeric
+subscripts such as `x_1` for `x₁`. It can infer a local abbreviation such
+as `D` when the arguments identify a single function. In surrounding prose,
+a symbol can refer to a uniquely named declaration on that page.
+Conflicting types, renamed variables and custom notation can prevent a
+match. Individual arguments may still have hovers. These matches are
+reading aids and do not verify that the prose agrees with the Lean statement.
+
+### Project defaults
+
 To make `--lean-analysis` the default for a project, set both options in
 `myne.toml` as follows.
 

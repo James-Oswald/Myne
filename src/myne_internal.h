@@ -188,6 +188,7 @@ void lean_hover_clear(void);
 void lean_hover_parse_line(char *line, int file);
 void lean_hover_sort(int file);
 size_t lean_hover_start(int file, size_t start);
+void lean_hover_apps(Buf *b, int file, size_t first, size_t end);
 typedef struct {
     const char *step_goals, *goal_ranges;
     size_t start, end, doc, value;

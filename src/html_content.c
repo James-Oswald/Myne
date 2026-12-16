@@ -1384,14 +1384,16 @@ static void code_html(const char *s, int segment) {
     const char *untrimmed = s;
     while (isspace((unsigned char)*s)) s++;
     Buf *b = &pages[current].body;
-    add(b, "<pre class=\"lean-code\"><code>");
+    add(b, "<pre class=\"lean-code\"><code");
     size_t n = strlen(s);
     if (lean_hover_enabled && segs[segment].file >= 0) {
         hover.file = segs[segment].file;
         hover.origin = segs[segment].source_offset + (size_t)(s - untrimmed);
         hover.end = hover.origin + n;
         hover.first = lean_hover_start(hover.file, hover.origin);
+        lean_hover_apps(b, hover.file, hover.first, hover.end);
     }
+    ch(b, '>');
     for (size_t i = 0; i < n;) {
         for (int j = 0; j < ndependency_nodes; j++) {
             if (dependency_nodes[j].segment == segment && dependency_nodes[j].offset == i) {

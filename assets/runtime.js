@@ -1,6 +1,7 @@
 document.addEventListener('DOMContentLoaded',()=>{
   const mathOptions={delimiters:[{left:'$$',right:'$$',display:true},{left:'\\[',right:'\\]',display:true},{left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false}],throwOnError:false};
   const hasHints=document.querySelector('.lean-hint')||document.querySelector('[data-lean-goal-hints]');
+  let mathHints;
   const dependencyGraph=document.querySelector('.dependency-graph');
   const mac=/Mac|iPhone|iPad|iPod/i.test(globalThis.navigator?.userAgentData?.platform||globalThis.navigator?.platform);
   const modified=event=>mac?event.metaKey:event.ctrlKey;
@@ -98,7 +99,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   if(hasHints){
     const stack=[];
     let timer, restoring=false;
-    const hint=el=>el instanceof Element?el.closest('.lean-hint'):null;
+    const hint=el=>el instanceof Element?el.closest('.lean-hint,.lean-math-hint'):null;
     const depthOf=el=>stack.findIndex(entry=>entry.box.contains(el))+1;
     const makeBox=depth=>{
       const box=document.createElement('div');
@@ -113,6 +114,11 @@ document.addEventListener('DOMContentLoaded',()=>{
     // Source terms use byte ranges and printed terms use DOM string offsets.
     // Siblings within one field always share the same coordinate system.
     const underline=target=>{
+      const math=mathHints?.get(target);
+      if(math){
+        const lines=myneUnderlineMath(math);
+        return ()=>lines.forEach(line=>line.remove());
+      }
       const [start,end]=target.dataset.leanRange.split(' ').map(Number);
       const inside=el=>{
         if(el?.classList.contains('lean-step'))return true;
@@ -344,6 +350,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   }
   if(dependencyGraph)mathOptions.ignoredClasses=['dependency-scroll']; // SVG text cannot contain KaTeX HTML.
   if(window.renderMathInElement)renderMathInElement(document.body,mathOptions);
+  if(hasHints&&window.renderMathInElement)mathHints=myneMathHovers(document);
   const referenceNotes=[...document.querySelectorAll('.reference-sidenote')];
   if(referenceNotes.length){
     const mobileNotes=new Map([...document.querySelectorAll('.mobile-notes .reference-note')]
