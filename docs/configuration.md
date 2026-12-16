@@ -72,7 +72,7 @@ Set these under `[web]`.
 | `darkModeToggle` | `true` | Show the theme switch. The browser remembers the reader's choice across pages. |
 | `showHumanReview` | `true` | Show [review badges](human-review.md) where statuses are recorded. |
 | `dependencyGraph` | `"basic"` | Match names in text or use `"elaborated"` for [Lean analysis](analysis.md). |
-| `dependencyGraphLabels` | `"name"` | Prefer `@name` for [node labels](analysis.md#read-a-dependency-graph) or use `"lean"` to show Lean names by default. |
+| `dependencyGraphLabels` | `"name"` | Use `"name"` to prefer `@name` for [node labels](analysis.md#read-a-dependency-graph) or `"lean"` to show Lean names for every node. |
 | `leanHover` | `false` | Enable experimental hover information from Lean. |
 
 ## Reference options

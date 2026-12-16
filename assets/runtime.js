@@ -409,28 +409,16 @@ document.addEventListener('DOMContentLoaded',()=>{
       element,index,width:Number(element.dataset.width),height:56,rank:0,order:0,x:0,y:0
     }));
     const labels=nodes.map(node=>node.element.querySelector('.dependency-name'));
-    const labelSelect=toolbar.querySelector('[data-graph-action=labels]');
-    function updateLabels(){
-      for(const node of nodes){
-        const label=labels[node.index],link=node.element.parentElement;
-        const {leanName,docName}=link.dataset;
-        if(leanName)label.textContent=labelSelect.value==='lean'?leanName:docName;
-        label.removeAttribute('textLength');
-        label.removeAttribute('lengthAdjust');
-        link.setAttribute('aria-label',`Select ${label.textContent}. Double-click or ${shortcutLabel} to open its declaration. Press Escape to clear selection.`);
-      }
-      // Batch measurements after changing the text to avoid a reflow per node.
-      const lengths=labels.map(label=>label.getComputedTextLength());
-      for(const node of nodes){
-        const label=labels[node.index];
-        if(lengths[node.index]>node.width-24){
-          label.setAttribute('textLength',node.width-24);
-          label.setAttribute('lengthAdjust','spacingAndGlyphs');
-        }
+    // Measure all labels before resizing any of them to avoid a reflow per node.
+    const lengths=labels.map(label=>label.getComputedTextLength());
+    for(const node of nodes){
+      const label=labels[node.index],link=node.element.parentElement;
+      link.setAttribute('aria-label',`Select ${label.textContent}. Double-click or ${shortcutLabel} to open its declaration. Press Escape to clear selection.`);
+      if(lengths[node.index]>node.width-24){
+        label.setAttribute('textLength',node.width-24);
+        label.setAttribute('lengthAdjust','spacingAndGlyphs');
       }
     }
-    updateLabels();
-    labelSelect.addEventListener('change',updateLabels);
     const edgeLayer=dependencyGraph.querySelector('.dependency-edges');
     const pairs=document.getElementById('dependency-pairs');
     const edges=edgeElements.map((element,index)=>({

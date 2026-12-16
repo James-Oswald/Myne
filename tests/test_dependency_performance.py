@@ -63,7 +63,7 @@ theorem survivor : True := trivial
         self.assertIn(("One result", "left"), edges)
         self.assertIn(("left", "right"), edges)
 
-    def test_label_setting_changes_only_the_displayed_names(self):
+    def test_node_labels_are_set_at_build_time(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / "main.lean").write_text("""/-! # Labels -/
@@ -79,7 +79,9 @@ theorem second : True := first
                 self.assertEqual(result.returncode, 0, result.stderr)
                 html = (root / "out/html/dependencies.html").read_text(encoding="utf-8")
                 self.assertEqual(graph(html)[0], expected)
-                self.assertIn(f'<option value={mode} selected>', html)
+                self.assertNotIn('data-graph-action=labels', html)
+                self.assertIn('data-graph-action=layout', html)
+                self.assertIn(f'aria-label="Open {expected[0]}"', html)
                 self.assertIn('data-lean-name="first"', html)
                 self.assertIn('data-doc-name="A &amp; B"', html)
                 self.assertIn('data-from="0" data-to="1"', html)

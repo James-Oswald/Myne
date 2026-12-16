@@ -7,13 +7,13 @@ Arrows run from prerequisites to results. The graph covers documented
 declarations in the book. Myne repeatedly removes definitions with no
 dependents, retaining lemmas, theorems and corollaries. Cycles are grouped.
 
-By default, **Labels** shows each declaration’s `@name`, falling back to
+By default, graph nodes show each declaration’s `@name`, falling back to
 its Lean name. A [capture block](declarations.md#capture-blocks) with one
 named declaration uses the block’s title. If it contains several named
 declarations, each keeps its Lean name, even if only one survives pruning.
 
-Choose **Lean name** to see source names without moving the nodes. To start
-in that mode, set `dependencyGraphLabels = "lean"` under `[web]` in `myne.toml`.
+To label every node with its Lean name, set `dependencyGraphLabels = "lean"`
+under `[web]` in `myne.toml` and rebuild the document.
 
 Hover over a node to see its direct dependencies, name, statement and
 formula. Click once to keep the selection. Press Escape or right-click to

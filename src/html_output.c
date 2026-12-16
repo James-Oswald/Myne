@@ -250,12 +250,6 @@ static void dependency_graph_html(const char *dir) {
                "value=layered>Layered</option><option value=sections>Section panels</option>"
                "<option value=section-layers>Layered sections</option><option value=3d>3D orbit</option>"
                "<option value=section-layers-3d>Layered sections (3D)</option></select>"
-               "</label><label class=graph-layout-label>Labels "
-               "<select data-graph-action=labels aria-label=\"Node labels\"><option value=name");
-    if (!web_graph_lean_labels) add(&html, " selected");
-    add(&html, ">@name</option><option value=lean");
-    if (web_graph_lean_labels) add(&html, " selected");
-    add(&html, ">Lean name</option></select>"
                "</label><button type=button "
                "data-graph-action=direction>Top to bottom</button>"
                "<span class=graph-orbit-controls hidden role=group aria-label=\"Orbit camera\">"
@@ -281,10 +275,7 @@ static void dependency_graph_html(const char *dir) {
         DependencyNode *node = &dependency_nodes[i];
         const char *title = node->main_declaration ? node->doc_name : NULL;
         const char *label = title && !web_graph_lean_labels ? title : node->name;
-        /* Reserve room for both labels so switching preserves the reader's layout. */
-        size_t length = strlen(node->name);
-        if (title && strlen(title) > length) length = strlen(title);
-        int width = (int)length * 9 + 36;
+        int width = (int)strlen(label) * 9 + 36;
         if (width < 150) width = 150;
         if (width > 320) width = 320;
         char id[24], dims[128];
