@@ -1,21 +1,40 @@
 <main id="content">
   <section class="intro">
+    <h1>Write mathematics<br>in <em>Lean 4.</em></h1>
     <div>
-      <h1>Write mathematics<br>in <em>Lean 4.</em></h1>
       <p>Keep the explanation beside the proof. Myne turns Lean doc comments and LaTeX into a static website and a printable document.</p>
       <div class="actions">
         <a class="start" href="docs/getting-started.html">Get started <span aria-hidden="true">→</span></a>
-        <a href="example/index.html">Explore the proof</a>
+        <a href="docs/downloads.html">Download Myne</a>
       </div>
     </div>
-    <figure>
-      <img src="adequacy.png" width="1316" height="526"
-        alt="Soundness and completeness. A formula is derivable exactly when it holds in every model of the assumptions.">
-      <figcaption>
-        <a href="tex/document.pdf">Classical propositional logic (PDF)</a>
-        <a href="https://github.com/James-Oswald/Myne/blob/main/examples/showcase/Chapters/Logic.lean">View Lean source ↗</a>
-      </figcaption>
-    </figure>
+  </section>
+  <figure class="demo" aria-label="Lean source and its rendered theorem">
+    <div class="comparison">
+      <section class="source" aria-labelledby="source-title">
+        <div class="pane-title">
+          <h2 id="source-title"><span aria-hidden="true">λ</span> Conjunction.lean</h2>
+          <a href="Conjunction.lean" download>Save file ↓</a>
+        </div>
+        <pre><code><!-- source --></code></pre>
+      </section>
+      <section class="output" aria-labelledby="output-title">
+        <div class="pane-title">
+          <h2 id="output-title">Web output</h2>
+          <button class="code-visibility-toggle" type="button" aria-pressed="false">Hide Lean code</button>
+        </div>
+        <!-- output -->
+      </section>
+    </div>
+    <figcaption><!-- hint --></figcaption>
+  </figure>
+  <section class="book">
+    <h2>Classical propositional logic</h2>
+    <div class="actions">
+      <a href="example/index.html">Read the full example →</a>
+      <a href="tex/document.pdf">PDF</a>
+      <a href="https://github.com/James-Oswald/Myne/blob/main/examples/showcase/Chapters/Logic.lean">Lean source ↗</a>
+    </div>
   </section>
   <section class="guide">
     <h2>Documentation</h2>

@@ -7,6 +7,8 @@ they see the typeset mathematics.
 
 ## Write a document
 
+See [Downloads](downloads.md) for Homebrew and Windows instructions.
+
 1. [Build Myne and preview your first document](getting-started.md)
 2. [Organize chapters, math, references and appendices](authoring.md)
 3. [Document declarations and look up tags](declarations.md#lean-tag-glossary)

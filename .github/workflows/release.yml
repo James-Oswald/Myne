@@ -1,0 +1,105 @@
+name: Myne packages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/release.yml
+      - Formula/myne.rb
+      - tools/release.py
+      - tools/embed_katex.py
+      - Makefile
+    tags: ['v*.*.*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15, target: macos-arm64 }
+          - { runner: macos-15-intel, target: macos-x86_64 }
+          - { runner: ubuntu-22.04-arm, target: linux-arm64 }
+          - { runner: ubuntu-22.04, target: linux-x86_64 }
+          - { runner: windows-2025, target: windows-x86_64 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - if: runner.os != 'Windows'
+        run: make CC=cc
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+      - if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: make python mingw-w64-ucrt-x86_64-gcc
+      - if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: make OS=Windows_NT CC=gcc
+      - name: Unpack and run the native executable
+        run: python tools/release.py pack ${{ matrix.target }}
+      - if: github.event_name == 'push' && github.ref_type == 'tag'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: out/dist/myne-*
+          if-no-files-found: error
+          retention-days: 1
+
+  homebrew:
+    if: github.repository == 'James-Oswald/Myne' && github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    steps:
+      - name: Install the current source through the public tap
+        run: |
+          brew tap james-oswald/myne https://github.com/James-Oswald/Myne.git
+          brew install --HEAD james-oswald/myne/myne
+          brew test james-oswald/myne/myne
+
+  publish:
+    needs: package
+    if: github.repository == 'James-Oswald/Myne' && github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Require a tag on the current main commit
+        run: test "$(git rev-parse HEAD)" = "$(git rev-parse "${GITHUB_REF}^{commit}")"
+      - uses: actions/download-artifact@v8
+        with:
+          path: out/dist
+          merge-multiple: true
+      - name: Verify the five archives and update the tap and downloads
+        run: |
+          python3 tools/release.py prepare "$GITHUB_REF_NAME"
+          (cd out/dist && sha256sum --check SHA256SUMS)
+          ruby -c Formula/myne.rb
+          git diff --check
+      - name: Publish the tagged release and refresh Pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add Formula/myne.rb docs/downloads.md
+          git commit -m "Distribute Myne $GITHUB_REF_NAME"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes --title "Myne $GITHUB_REF_NAME" out/dist/myne-* out/dist/SHA256SUMS
+          git push origin HEAD:main
+          # GITHUB_TOKEN pushes do not start the normal Pages workflow.
+          gh workflow run pages.yml --ref main

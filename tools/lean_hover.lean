@@ -12,13 +12,17 @@ private structure HoverDocs where
   ids : NameMap (Nat × Option Nat) := {}
   locals : NameMap Nat := {}
   count : Nat := 0
+  values : Std.HashMap String Nat := {}
+  terms : Std.HashMap (ExprStructEq × Array (Name × ExprStructEq)) Nat := {}
 
 -- A constant's source position identifies its defining occurrence, even for
 -- constructors and notation. Keep its module and name for imported uses.
 private def docId (out : IO.FS.Handle) (env : Environment) (docs : IO.Ref HoverDocs)
     (map : FileMap) (name : Name) : IO (Nat × Option Nat) := do
   if let some entry := (← docs.get).ids.find? name then return entry
-  let doc := (← findSimpleDocString? env name).getD "" |>.trimAscii
+  let raw := (← findSimpleDocString? env name).getD ""
+  let doc ← if raw.contains "lean-manual://" then rewriteManualLinks raw else pure raw
+  let doc := doc.trimAscii
   let ranges := declRangeExt.find? env name <|> declRangeExt.find? (level := .server) env name
   let mut id := 0
   let mut offset := none
@@ -46,7 +50,7 @@ private def localId (out : IO.FS.Handle) (docs : IO.Ref HoverDocs) (fvar : FVarI
 -- Notation elaborates to an application. Recursive references still appear
 -- as auxiliary locals in the info tree, even after the definition is complete.
 private def termName? (ctx : ContextInfo) (ti : TermInfo) : Option Name := do
-  let fn := ti.expr.consumeMData.getAppFn
+  let fn := ti.expr.consumeMData.getAppFn.consumeMData
   if let .fvar id := fn then
     let localDecl ← ti.lctx.find? id
     guard localDecl.isAuxDecl
@@ -54,6 +58,143 @@ private def termName? (ctx : ContextInfo) (ti : TermInfo) : Option Name := do
       if localDecl.userName.isSuffixOf parent then return parent
     return ctx.currNamespace ++ localDecl.userName
   fn.constName?
+
+-- Expand only the outer notation. Let Lean choose arguments and parentheses
+-- as usual, so a nested term reads e.g. Formula.conj A (B ⋎ C).
+open PrettyPrinter.Delaborator in
+private def hoverExpr (expr : Expr) (name? : Option Name) : MetaM Widget.CodeWithInfos := do
+  let e := (← instantiateMVars expr).consumeMData
+  let some name := name? | return ← Widget.ppExprTagged e
+  let name := privateToUserName name
+  if !e.isApp then return .text name.toString
+  let head (explicit : Bool) : Delab := do
+    let id ← annotateTermInfo (mkIdent name)
+    if explicit then `(@$id) else `($id)
+  try
+    Widget.ppExprTagged e
+      (delab := delabAppCore e.getAppNumArgs head (unexpand := false))
+  catch _ => return .text (name.toString ++ " …")
+
+-- Bound fields repeated across spans, keeping the head of even a very
+-- large application. Proof states are stored once and need no such limit.
+private def hoverField (s : String) : String :=
+  let limit := 8192
+  if s.utf8ByteSize <= limit then encode s else
+    let stop := s.posLE ⟨limit - "…".utf8ByteSize⟩
+    encode (s.extract s.startPos stop) ++ "…"
+
+-- Lean tags the subterms of pretty-printed code with their own local contexts.
+-- The offsets here index DOM strings, independently of source-file byte ranges.
+private structure HoverText where
+  text : String := ""
+  size : Nat := 0
+  ranges : String := ""
+  deriving Inhabited
+
+private def HoverText.push (s : HoverText) (text : String) : HoverText :=
+  { s with text := s.text ++ text, size := s.size + Lean.String.utf16Length text }
+
+private def HoverText.tag (s : HoverText) (start id : Nat) : HoverText :=
+  if id == 0 || start == s.size then s else
+    { s with ranges := s.ranges ++ s!" {start} {s.size} {id}" }
+
+private structure HoverWriter where
+  out : IO.FS.Handle
+  env : Environment
+  docs : IO.Ref HoverDocs
+  map : FileMap
+
+-- Write a value once, after its children. The same local or constant can
+-- occur many times across successive goals, types and expressions.
+private def HoverWriter.value (w : HoverWriter) (doc : Nat) (type expr : HoverText) : IO Nat := do
+  let data := s!"{doc}\t{hoverField type.text}\t{hoverField expr.text}\t{type.ranges}\t{expr.ranges}"
+  if let some id := (← w.docs.get).values[data]? then return id
+  let id := (← w.docs.get).values.size + 1
+  w.out.putStrLn s!"MYNE_HOVER\tvalue\t{data}"
+  w.docs.modify fun d => { d with values := d.values.insert data id }
+  return id
+
+-- Only tags with visible text of their own are hover targets. Children
+-- of an application own its operands, while the application owns the operator.
+private def ownsText : Widget.CodeWithInfos → Bool
+  | .text s => !s.trimAscii.isEmpty
+  | .append ts => ts.any fun t => match t with
+    | .text s => !s.trimAscii.isEmpty
+    | _ => false
+  | .tag .. => false
+
+private partial def renderCode (code : Widget.CodeWithInfos)
+    (visit : ContextInfo → TermInfo → IO Nat) (s : HoverText := {}) : IO HoverText := do
+  match code with
+  | .text text => return s.push text
+  | .append children => children.foldlM (fun acc child => renderCode child visit acc) s
+  | .tag tag child =>
+    let start := s.size
+    let s ← renderCode child visit s
+    if !ownsText child then return s
+    let i := tag.info.val
+    let ti ← match i.info with
+      | .ofDelabTermInfo t => pure t.toTermInfo
+      | .ofTermInfo t => pure t
+      | _ => return s
+    return s.tag start (← visit i.ctx ti)
+
+private partial def HoverWriter.term (w : HoverWriter) (ctx : ContextInfo) (ti : TermInfo)
+    (depth := 0) : IO Nat := do
+  let e := ti.expr.consumeMData
+  -- Pretty-printing a binder can introduce fresh locals. Include their
+  -- names and types so shadowed and renamed variables remain distinct.
+  let vars := (collectFVars {} e).fvarIds.filterMap ti.lctx.find?
+  let key := (ExprStructEq.mk e, vars.map fun d => (d.userName, ExprStructEq.mk d.type))
+  let cacheable := !e.hasMVar && vars.all fun d => !d.type.hasMVar
+  if cacheable then
+    if let some id := (← w.docs.get).terms[key]? then return id
+  let name? := termName? ctx ti
+  -- Some backtracked terms no longer have enough context for printing.
+  let (type, expr) ← try
+    ti.runMetaM ctx do
+      let ty ← instantiateMVars (← Meta.inferType ti.expr)
+      let type ← try Widget.ppExprTagged ty catch _ => pure (.text (← Meta.ppExpr ty).pretty)
+      let expr ← try hoverExpr ti.expr name? catch _ => pure (.text "")
+      return (type, expr)
+  catch _ => return 0
+  let doc ← if let some name := name? then
+      Prod.fst <$> docId w.out w.env w.docs w.map name
+    else if let .fvar id := e then localId w.out w.docs id
+    else pure 0
+  -- Mark the in-progress value to break cycles before visiting its children.
+  if cacheable then w.docs.modify fun d => { d with terms := d.terms.insert key 0 }
+  -- Sorts ascend indefinitely. Avoid re-entering the expression being
+  -- described, and bound expansion of pathological custom delaborators.
+  let annotate := fun (code : Widget.CodeWithInfos) => do
+    if (e.isSort && e != mkSort .zero) || depth >= 16 then
+      return ({ text := code.stripTags } : HoverText)
+    renderCode code fun subCtx sub =>
+      if sub.expr.consumeMData == e then pure 0 else w.term subCtx sub (depth + 1)
+  let id ← w.value doc (← annotate type) (← annotate expr)
+  if cacheable then w.docs.modify fun d => { d with terms := d.terms.insert key id }
+  return id
+
+private def HoverWriter.goals (w : HoverWriter) (ctx : ContextInfo)
+    (goals : List MVarId) : IO HoverText := do
+  if goals.isEmpty then return { text := "no goals" }
+  let visit := fun c t => w.term c t
+  let mut s : HoverText := {}
+  for goal in goals do
+    let g ← ctx.runMetaM {} (Widget.goalToInteractive goal)
+    if s.size > 0 then s := s.push "\n"
+    if let some name := g.userName? then s := s.push s!"case {name}\n"
+    for hyp in g.hyps do
+      let type ← renderCode hyp.type visit
+      for name in hyp.names, fvar in hyp.fvarIds do
+        let doc ← localId w.out w.docs fvar
+        let id ← w.value doc type { text := name }
+        s := ((s.push name).tag s.size id).push " "
+      s ← renderCode hyp.type visit (s.push ": ")
+      if let some val := hyp.val? then s ← renderCode val visit (s.push " := ")
+      s := s.push "\n"
+    s ← renderCode g.type visit (s.push g.goalPrefix)
+  return s
 
 -- Lean also records states on separators, individual intro binders and
 -- enclosing tactic sequences. Only "by" needs the incoming proof state.
@@ -70,35 +211,31 @@ private def writeInfo (out : IO.FS.Handle) (env : Environment) (docs : IO.Ref Ho
     (ctx : ContextInfo) (info : Info) : IO Unit := do
   let some range := info.range? | return
   if range.start >= range.stop || info.stx.isOfKind nullKind then return
-  let data ← try
-    match info with
-    | .ofTermInfo ti =>
-      if ti.expr.isSyntheticSorry then pure none else
-      let type ← ti.runMetaM ctx do
-        Meta.ppExpr (← instantiateMVars (← Meta.inferType ti.expr))
-      pure (some (type.pretty, some ti))
-    | .ofTacticInfo ti =>
-      match proofStep? ti with
-      | none => pure none
-      | some (mctx, goals) =>
-        let state ← ({ ctx with mctx } : ContextInfo).ppGoals goals
-        pure (some (state.pretty.trimAscii.toString, none))
-    | _ => pure none
-    catch _ => pure none -- Some backtracked terms no longer have enough context for printing.
-  if let some (contents, term?) := data then
-    -- A state is stored once per step, even when a large context would
-    -- exceed the limit for repeated type tooltips.
-    if term?.isNone || contents.utf8ByteSize <= 8192 then
-      let (kind, id) ← match term? with
-        | some ti => do
-          if let some name := termName? ctx ti then
-            let (id, offset) ← docId out env docs ctx.fileMap name
-            pure (if offset == some range.start.byteIdx then "binder" else "term", id)
-          else if let .fvar fvar := ti.expr.consumeMData then
-            pure (if ti.isBinder then "binder" else "term", ← localId out docs fvar)
-          else pure ("term", 0)
-        | none => pure ("tactic", 0)
-      out.putStrLn s!"MYNE_HOVER\t{kind}\t{range.start.byteIdx}\t{range.stop.byteIdx}\t{id}\t{encode contents}"
+  let offsets := s!"{range.start.byteIdx}\t{range.stop.byteIdx}"
+  let w : HoverWriter := ⟨out, env, docs, ctx.fileMap⟩
+  match info with
+  | .ofTermInfo ti =>
+    if ti.expr.isSyntheticSorry then return
+    let id ← w.term ctx ti
+    if id == 0 then return
+    let ids := (← docs.get).ids
+    let binder := match termName? ctx ti with
+      | some name => (ids.find? name).bind Prod.snd == some range.start.byteIdx
+      | none => ti.isBinder && ti.expr.consumeMData.isFVar
+    -- In ⟨a, b⟩ Lean gives the generated constructor identifier the entire
+    -- application's range. Use that identifier only as a fallback.
+    let kind := if binder then "binder"
+      else if ti.stx.isIdent && ti.expr.consumeMData.isConst &&
+          (ti.stx.getHeadInfo matches .synthetic ..) then "head"
+      else "term"
+    out.putStrLn s!"MYNE_HOVER\t{kind}\t{offsets}\t{id}"
+  | .ofTacticInfo ti =>
+    let some (mctx, goals) := proofStep? ti | return
+    let ctx := { ctx with mctx }
+    let state ← try w.goals ctx goals catch _ =>
+      try pure { text := (← ctx.ppGoals goals).pretty.trimAscii.toString } catch _ => return
+    out.putStrLn s!"MYNE_HOVER\ttactic\t{offsets}\t0\t{encode state.text}\t{state.ranges}"
+  | _ => return
 
 -- The executable and manifest are tracked separately. Only Git checkouts pinned
 -- by Lake are immutable here; path dependencies still contribute actual files.
@@ -190,7 +327,7 @@ private def analyze (dir : System.FilePath) (mode : String) (cacheInputs : Bool)
     let docs ← IO.mkRef ({} : HoverDocs)
     out.putStrLn s!"MYNE_HOVER\tmodule\t{encode mainModule.toString}"
     for tree in state.commandState.infoState.trees do
-      docs.modify fun d => { d with locals := {} }
+      docs.modify fun d => { d with locals := {}, terms := {} }
       tree.visitM' (m := IO) (postNode := fun ctx info _ =>
         writeInfo out state.commandState.env docs ctx info)
   if mode != "hover" then

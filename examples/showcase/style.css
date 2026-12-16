@@ -7,11 +7,12 @@ main:not(.dependency-page) { line-height: 1.6; }
 .lean-block { border-left: 4px solid #527393; }
 .lean-block header { border-radius: 0 .55rem 0 0; }
 .lean-block.lemma { border-left-color: #24746b; }
-.lean-block.theorem, .lean-block.corollary { border-left-color: #6543a6; }
+.lean-block.theorem, .lean-block.corollary { border-left-color: #edbb52; }
 :root:not([data-theme=dark]) :is(.theorem, .corollary) header {
-  background: #f1edfb;
-  color: #4d3089;
+  background: #e8eef9;
+  color: #213b76;
 }
+:root:not([data-theme=dark]) .kw { color: #285197; }
 .lean-code { white-space: pre; }
 .lean-doc .katex-display { padding-block: .3rem; }
 @media (max-width: 600px) {

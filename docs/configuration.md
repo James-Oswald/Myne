@@ -23,7 +23,7 @@ In the repository, use `./bin/myne` in place of `myne`.
 | `--watch` | Rebuild when sources or assets change. |
 | `--serve` | Watch, serve HTML on localhost and refresh the browser. Requires `html` or `both`. |
 | `--port N` | Prefer this port (1–65535). The default is 8000. |
-| `--lean-hover` | Show inferred types, declaration comments and tactic goals in HTML. |
+| `--lean-hover` | Show Lean expressions, inferred types, declaration comments and tactic goals in HTML. |
 | `--elaborated-deps` | Use Lean to find dependency edges. |
 | `--lean-analysis` | Enable both analysis features in one pass. |
 | `--lean-workers N` | Limit concurrent Lean processes to 1 or 2 (default 2). |

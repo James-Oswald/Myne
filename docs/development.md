@@ -36,7 +36,10 @@ The site uses the Markdown files in `docs/` and builds the
 [showcase](../examples/showcase) as HTML and PDF. The homepage and each
 example page link to `out/site/tex/document.pdf`. To match the published example, install
 Lean 4.36.0 and run `make site SHOWCASE_FLAGS=--lean-analysis`. This enables
-proof-state tooltips and dependencies computed by Lean.
+proof-state tooltips and dependencies computed by Lean. The homepage builds
+both panes from [Conjunction.lean](../examples/conjunction/Conjunction.lean).
+Keep it to a single documented theorem. Pages checks that the source pane
+matches the downloadable file and only the web output offers hovers.
 
 Keep links relative in Markdown so they
 work both on GitHub and under the Pages project path. Add new guides to
@@ -47,6 +50,23 @@ pull requests. To publish from `main`, select **GitHub Actions** in
 **Settings → Pages → Build and deployment**. Pushes to `main` and manual
 runs on that branch deploy `out/site/`. For publishing your own Myne book,
 see [Publish a Myne project](publishing.md).
+
+## Package Myne
+
+Run [Myne packages](../.github/workflows/release.yml) manually to build
+and test all five archives without uploading them. The workflow runs the
+extracted executable on the homepage example and checks its HTML, math
+assets and TeX output. On `main` it also installs and tests the Homebrew tap.
+Keep the KaTeX URL and checksum in [the formula](../Formula/myne.rb)
+in sync with [the embed script](../tools/embed_katex.py).
+
+Only pushing a new stable `vMAJOR.MINOR.PATCH` tag on the current tip of
+`main` publishes a release. The workflow uploads the archives and
+`SHA256SUMS` to GitHub Releases, commits the versioned URLs and checksums
+to the tap, updates [Downloads](downloads.md) and dispatches Pages.
+The publishing job needs permission to write to `main` and run Pages.
+If the branch advances during publication, check the release before
+retrying. The workflow never force-pushes.
 
 ## VS Code extension
 

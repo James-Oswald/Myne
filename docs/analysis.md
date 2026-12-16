@@ -42,8 +42,8 @@ Myne uses `lean` for standalone files and `lake env lean` in a Lake project.
 Build imported modules with `lake build` first. Lean commands can execute
 code. These features apply only to the HTML part of a build.
 
-- `--lean-hover` enables type and documentation hovers and expandable proof
-  states.
+- `--lean-hover` shows expressions, inferred types and documentation on
+  hover and enables expandable proof states.
 - `--elaborated-deps` reads constants from elaborated types and proof terms.
   Imported declarations outside the document do not become nodes.
   Lean errors fail the build. If a name is missing or ambiguous after
@@ -58,23 +58,49 @@ Select it again to collapse the state. You can leave several lines open
 to compare steps. When tactics share a line, their arrows switch between
 states below that line. With an arrow focused, press Enter or Space.
 
-Hover over a term or focus it with Tab. The underline marks the expression
-whose type Lean inferred. For example, hovering over `∧` in `P ∧ Q`
-underlines the entire conjunction. Hovering over `P` selects just `P`.
+Hover over a Lean term or focus it with Tab. This works in the proof
+itself and in an expanded proof state, including hypothesis names, their
+types, local values and the goal. The underline marks the selected
+expression. Hovering over `∧` in `P ∧ Q` underlines the entire
+conjunction and shows **Expression** `And P Q` and **Type** `Prop`.
+Hovering over `P` selects just `P`.
 
-The same controls work in Lean code. **Double-click** a term to jump to its
-definition, or use **Ctrl-click** on Windows or Linux and **Command-click**
-on macOS. With a term focused, use the same modifier
-with Enter. The shortcut appears when Lean can locate the declaration or
-local variable in the rendered document. Use the browser's Back button
-to return to the proof.
+For an application, Myne shows the qualified name of the outer function
+or constructor and keeps Lean's usual notation inside its arguments.
+In the [logic example](../examples/showcase/Chapters/Logic.lean), hover
+over `⟶` in `(A ⋏ B) ⟶ (B ⋏ A)` to see
+`Propositional.Formula.impl (A ⋏ B) (B ⋏ A)`. Hover over the second `⋏`
+to see `Propositional.Formula.conj B A`. Both have type `Formula`.
+
+You can also hover over terms in a tooltip's **Type** or **Expression**
+to open another tooltip. In the proof of `swapConj`, expand the arrow
+after `have h`. Hover over `h`, then over `⋏` in its type, then over
+`Formula` in the next tooltip. Tab moves into a tooltip, Shift+Tab from
+its first item returns to the term, and Escape closes one level at a time.
+
+Long expressions scroll within the tooltip so you can still see their type.
+With the term focused, press Tab to enter a scrollable expression and use
+the arrow keys to read it. Shift+Tab returns to the term. Myne shortens
+expressions and types longer than 8 KiB with an ellipsis. This limit does
+not apply to proof states.
+
+**Double-click** a term to jump to its definition, or use **Ctrl-click** on
+Windows or Linux and **Command-click** on macOS. With a term focused, use
+the same modifier with Enter. The shortcut appears when Lean can locate
+the declaration or local variable in the rendered document. Use the
+browser's Back button to return to the proof.
 
 The tooltip shows the declaration's own doc comment when available,
 including comments from imported modules. Myne renders the title, statement,
 math and proof of an [annotated comment](declarations.md). Members of a
 [capture block](declarations.md#capture-blocks) inherit the block description
 unless they have their own `/-- ... -/` comment.
-Press Tab from the focused term to reach a link or Escape to close the tooltip.
+
+The tooltip renders Markdown links to HTTP and HTTPS addresses in Lean
+and Mathlib comments. Hover over `Nat` to follow the **GMP** link. Myne also
+resolves Lean's `lean-manual://` links using the project's Lean toolchain.
+Press Tab to move through the links and on to the next term, or Escape
+to close the tooltip.
 
 ### Experimental formula hovers
 

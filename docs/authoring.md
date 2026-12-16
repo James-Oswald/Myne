@@ -41,6 +41,7 @@ and uses a shared declaration counter in each section. Adjust
 | Headings | `\part`, `\chapter`, `\section`, `\subsection`, `\subsubsection`, `\paragraph` |
 | Figure | `\includegraphics{figures/plot.png}` |
 | Footnote | `\footnote{An aside.}` |
+| Web link in HTML | `[GMP](https://gmplib.org/)` |
 | Cross-reference | [`\label`, `\ref` and `\cref`](declarations.md#cross-references) |
 
 KaTeX renders web math. The HTML renderer understands a subset of LaTeX.

@@ -181,7 +181,8 @@ static Hash mix_stamp(Hash h, const char *path) {
 static Hash environment_key(char **lake) {
     Hash h = mix_string(HASH_INIT, lean_hover_source);
     const char *vars[] = {"PATH", "ELAN_TOOLCHAIN", "ELAN_HOME", "LEAN_PATH", "LEAN_SRC_PATH",
-                          "LEAN_SYSROOT", "LAKE_HOME", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"};
+                          "LEAN_SYSROOT", "LEAN_MANUAL_ROOT", "LAKE_HOME", "LD_LIBRARY_PATH",
+                          "DYLD_LIBRARY_PATH"};
     for (size_t i = 0; i < sizeof(vars)/sizeof(*vars); i++) {
         const char *v = getenv(vars[i]);
         h = mix_string(h, v ? v : "");

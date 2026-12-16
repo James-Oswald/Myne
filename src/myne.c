@@ -312,7 +312,7 @@ static void usage(void) {
     puts("Usage: myne [-i root|project-dir] [-f html|tex|both] [-o outputDir] [-s style] [--config "
          "file] "
          "[--lean-hover] [--elaborated-deps] [--lean-analysis] [--lean-workers 1|2] [--no-cache] [--pdf] [--watch] [--serve] [--port N]\n"
-         "  --lean-hover       Show inferred types, declaration comments and tactic goals in HTML.\n"
+         "  --lean-hover       Show Lean expressions, inferred types, declaration comments and tactic goals in HTML.\n"
          "  --elaborated-deps  Build the HTML dependency graph from Lean's elaborated declarations.\n"
          "  --lean-analysis    Enable both features with one Lean pass per source file.\n"
          "  --lean-workers N   Use at most 1 or 2 Lean workers (default: 2).\n"
