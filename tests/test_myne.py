@@ -22,6 +22,10 @@ def run(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
 
 
 class MyneTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Node.js is required")
+    def test_math_hovers_follow_lean_expression_ranges(self) -> None:
+        subprocess.run(["node", str(REPO / "tests/math-hover.cjs")], check=True)
+
     @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
     def test_lean_analysis_progress_counts_only_analyzed_files(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

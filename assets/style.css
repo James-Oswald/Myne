@@ -537,6 +537,12 @@ body[data-style=hutter] .lean-code { background: transparent; }
 ::highlight(myne-term) { text-decoration: underline dotted; }
 .lean-active { text-decoration: underline dotted; text-underline-offset: 0.16em; }
 .lean-hint:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.lean-math-hint { cursor: help; }
+.lean-math-line {
+    position: absolute;
+    pointer-events: none;
+    border-bottom: 0.09em dotted currentColor;
+}
 .lean-modifier [data-lean-def] { cursor: pointer; }
 .lean-step {
     display: inline-grid;

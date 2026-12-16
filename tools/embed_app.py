@@ -8,6 +8,8 @@ for name, path in (("myne_style", "assets/style.css"),
                    ("myne_runtime", "assets/runtime.js"),
                    ("myne_graph", "assets/graph.js")):
     text = (root / path).read_text()
+    if name == "myne_runtime":
+        text = (root / "assets/math-hover.js").read_text() + "\n" + text
     if name == "myne_graph":
         for script in ("graph-layers.js", "graph-space.js"):
             text += "\n" + (root / "assets" / script).read_text()

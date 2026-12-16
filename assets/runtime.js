@@ -1,6 +1,7 @@
 document.addEventListener('DOMContentLoaded',()=>{
   const mathOptions={delimiters:[{left:'$$',right:'$$',display:true},{left:'\\[',right:'\\]',display:true},{left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false}],throwOnError:false};
   const hasHints=document.querySelector('.lean-hint');
+  let mathHints;
   const dependencyGraph=document.querySelector('.dependency-graph');
   const mac=/Mac|iPhone|iPad|iPod/i.test(globalThis.navigator?.userAgentData?.platform||globalThis.navigator?.platform);
   const modified=event=>mac?event.metaKey:event.ctrlKey;
@@ -56,17 +57,24 @@ document.addEventListener('DOMContentLoaded',()=>{
     tooltip.hidden=true;
     document.body.append(tooltip);
     let active=null, hideTimer=0;
-    const hint=element=>element instanceof Element?element.closest('.lean-hint'):null;
+    const hint=element=>element instanceof Element?element.closest('.lean-hint,.lean-math-hint'):null;
     // One Lean term may be split into several spans by more specific operands.
     // Its byte range is comparable directly, even for Unicode or CRLF source.
-    let underlined=[];
+    let underlined=[], mathLines=[];
     const clearUnderline=()=>{
+      for(const line of mathLines)line.remove();
+      mathLines=[];
       window.CSS?.highlights?.delete('myne-term');
       for(const el of underlined)el.classList.remove('lean-active');
       underlined=[];
     };
     const underline=target=>{
       clearUnderline();
+      const math=mathHints?.get(target);
+      if(math){
+        mathLines=myneUnderlineMath(math);
+        return;
+      }
       const [start,end]=target.dataset.leanRange.split(' ').map(Number);
       const inside=el=>{
         // An inline proof can split a single term, e.g. (by assumption).
@@ -215,6 +223,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     });
   }
   if(window.renderMathInElement)renderMathInElement(document.body,mathOptions);
+  if(hasHints&&window.renderMathInElement)mathHints=myneMathHovers(document);
   const referenceNotes=[...document.querySelectorAll('.reference-sidenote')];
   if(referenceNotes.length){
     const mobileNotes=new Map([...document.querySelectorAll('.mobile-notes .reference-note')]

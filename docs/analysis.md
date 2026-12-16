@@ -76,6 +76,34 @@ math and proof of an [annotated comment](declarations.md). Members of a
 unless they have their own `/-- ... -/` comment.
 Press Tab from the focused term to reach a link or Escape to close the tooltip.
 
+### Experimental formula hovers
+
+With `--lean-hover` or `--lean-analysis`, try this declaration in a Lean file.
+
+```lean
+/--
+@name Identity
+@formula $$A \rightarrow A$$
+-/
+theorem identityExample (A : Prop) : A -> A := fun a => a
+```
+
+Hover over either `A` in the rendered formula to see its Lean type, `Prop`.
+Hover over the arrow to underline the whole implication. In a nested
+formula such as `$A \to B \to A$`, the second arrow selects just `B → A`.
+When the matching Lean term has documentation or a definition link, you
+can inspect it or jump to it using the same mouse controls as in the code.
+
+Myne compares the visible math with expressions in the same declaration
+block. It recognizes common logical, set and arithmetic symbols, simple
+applications such as `f(x)`, and numeric subscripts such as `x_1` for `x₁`.
+In surrounding prose, a symbol can refer to a uniquely named declaration
+on that page. Unrecognized expressions can still have hoverable parts.
+Conflicting types, renamed variables and custom notation can prevent a
+match. These hints do not check that the prose and Lean statement agree.
+
+### Project defaults
+
 To make `--lean-analysis` the default for a project, set both options in
 `myne.toml` as follows.
 
