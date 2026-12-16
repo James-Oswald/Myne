@@ -13,6 +13,39 @@ from test_myne import MYNE, run
 
 
 class DocumentCorrectnessTests(unittest.TestCase):
+    def test_help_lists_short_options_without_a_project(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            short_help = run("-h", cwd=base)
+            self.assertEqual(short_help.returncode, 0, short_help.stderr)
+            self.assertEqual(short_help.stdout, run("--help", cwd=base).stdout)
+            self.assertEqual(short_help.stdout, run("-c", "-h", cwd=base).stdout)
+            self.assertIn("-S, --serve", short_help.stdout)
+            self.assertIn("-a, --lean-analysis", short_help.stdout)
+
+    def test_short_and_long_config_allow_manifest_overrides(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base / "draft.toml").write_text('root = "main.lean"\nformat = "tex"\n')
+            (base / "main.lean").write_text("/-! # Draft -/\n")
+            for flag in ("-c", "--config"):
+                with self.subTest(flag=flag):
+                    result = run("-f", "html", flag, "draft.toml", "-o", "preview", cwd=base)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("Draft", (base / "preview/html/index.html").read_text())
+                    self.assertFalse((base / "preview/tex").exists())
+
+    def test_invalid_short_options(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            for flag in ("-c", "-p", "-j", "-z"):
+                with self.subTest(flag=flag):
+                    result = run(flag, cwd=base)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("unknown or incomplete option " + flag, result.stderr)
+            self.assertIn("invalid port", run("-p", "0", cwd=base).stderr)
+            self.assertIn("must be 1 or 2", run("-j", "3", cwd=base).stderr)
+
     def test_manifest_comments_and_quoted_hashes(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
@@ -152,7 +185,7 @@ class DocumentCorrectnessTests(unittest.TestCase):
                 sock.bind(("127.0.0.1", 0))
                 port = sock.getsockname()[1]
             proc = subprocess.Popen(
-                [str(MYNE), "--serve", "--port", str(port)], cwd=base,
+                [str(MYNE), "-S", "-p", str(port)], cwd=base,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
             try:

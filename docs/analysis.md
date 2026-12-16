@@ -201,6 +201,13 @@ request. If you edit a pinned checkout without changing its revision, or a
 Lean command reads untracked external data, run with `--no-cache` for fresh
 results. Build imported modules with Lake as usual.
 
-During analysis, Myne reports cache hits and shows a progress bar for files
-that still need Lean. After the first file finishes, it estimates the time
-left from the average time per completed file.
+During analysis, Myne reports cache hits and counts only files that still
+need Lean. After the first file finishes, it estimates the time left from
+the average time per completed file.
+
+With `-H` (`--lean-hover`) or `-a` (`--lean-analysis`), each active worker
+shows a **Lean hovers** bar after elaboration. It counts source terms and
+proof steps as Myne prepares their tooltips. Some terms have many nested
+types and expressions, so the bar can move unevenly. A one-file build
+stays at `0/1 files` while this bar advances. Use `-d` (`--elaborated-deps`)
+alone for Lean dependencies without generating hover data.

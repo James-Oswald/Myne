@@ -66,6 +66,54 @@ class MyneTests(unittest.TestCase):
             self.assertRegex(lines[1], r"1/2 files \(50%\), ~\d+s left: [AB]\.lean")
             self.assertIn("2/2 files (100%)", lines[2])
             self.assertNotIn("\x1b", result.stderr)
+            self.assertNotIn("MYNE_HOVERS", result.stderr)
+            self.assertNotIn("Unused.lean", result.stderr)
+            for name in ("A", "B"):
+                updates = re.findall(
+                    rf"Lean hovers \[[#.]+\] (\d+)/(\d+) targets \((\d+)%\): {name}\.lean",
+                    result.stderr,
+                )
+                self.assertGreaterEqual(len(updates), 2, result.stderr)
+                total = updates[0][1]
+                self.assertEqual(updates[0], ("0", total, "0"))
+                self.assertEqual(updates[-1], (total, total, "100"))
+                self.assertGreater(int(total), 0)
+
+            cached = run("-a", cwd=base)
+            self.assertEqual(cached.returncode, 0, cached.stderr)
+            self.assertIn("reused Lean analysis for 2/2 files", cached.stderr)
+            self.assertNotIn("Lean hovers [", cached.stderr)
+            deps = run("-d", "-n", cwd=base)
+            self.assertEqual(deps.returncode, 0, deps.stderr)
+            self.assertIn("2/2 files (100%)", deps.stderr)
+            self.assertNotIn("Lean hovers [", deps.stderr)
+
+    @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
+    def test_recursive_hover_reuses_polymorphic_projections(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base / "Main.lean").write_text(
+                "structure Model (σ V : Type) where\n  domain : Type\n"
+                "class Eval (σ V : Type) (α : Type u) where\n"
+                "  Result : Model σ V → Type\n  eval (I : Model σ V) : α → Result I\n"
+                "/-- Apply the evaluation. -/\n"
+                "def current {σ V : Type} {α : Type u} (I : Model σ V) [h : Eval σ V α] "
+                "(a : α) : h.Result I := h.eval I a\n"
+                "/-- Unfolding current. -/\n"
+                "theorem unfolds {σ V : Type} {α : Type u} (I : Model σ V) [h : Eval σ V α] "
+                "(a : α) : current I a = h.eval I a := by\n  simp only [current]\n"
+            )
+            result = run("-H", "-i", "Main.lean", cwd=base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Lean hovers [", result.stderr)
+            html = (base / "out/html/index.html").read_text()
+            self.assertIn("data-lean-goals", html)
+            self.assertIn("data-lean-type-hints", html)
+            # Unresolved universe levels in the simp argument used to expand
+            # the same projection recursively, creating 200 copies of self.
+            copies = html.count('data-lean-expr="self"')
+            self.assertGreater(copies, 0)
+            self.assertLess(copies, 100)
 
     @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
     def test_lean_hover_opt_in_unicode_crlf_and_tactic_goals(self) -> None:
@@ -157,7 +205,8 @@ class MyneTests(unittest.TestCase):
 
             passes = base / "passes.log"
             self.assertFalse(passes.exists())
-            for flags in (("--lean-analysis",), ("--lean-hover", "--elaborated-deps")):
+            for flags in (("--lean-analysis",), ("--lean-hover", "--elaborated-deps"),
+                          ("-a",), ("-H", "-d")):
                 with self.subTest(flags=flags):
                     result = run(*flags, cwd=base)
                     self.assertEqual(result.returncode, 0, result.stderr)
@@ -916,7 +965,7 @@ assert.deepStrictEqual(mobileHidden(), [false,true,true,true,false]);
             source.write_text(tex("First version."))
             log = base / "watch.log"
             with log.open("w") as stderr:
-                proc = subprocess.Popen([str(MYNE), "--watch"], cwd=base,
+                proc = subprocess.Popen([str(MYNE), "-w"], cwd=base,
                                         stdout=subprocess.DEVNULL, stderr=stderr)
                 try:
                     pdf = base / "out/tex/src/main.pdf"
@@ -1191,7 +1240,7 @@ assert.deepStrictEqual(mobileHidden(), [false,true,true,true,false]);
                 "\\documentclass[example]{localclass}\n"
                 "\\begin{document}\n\\LocalText\n\\end{document}\n"
             )
-            result = run("--pdf", cwd=base)
+            result = run("-P", cwd=base)
             self.assertEqual(result.returncode, 0, result.stderr)
             generated = base / "out/tex/src"
             self.assertIn("\\documentclass[example]{src/localclass}",
@@ -1548,11 +1597,65 @@ example (Γ : Context) (A : Formula) (h : Γ ⊬ A) :
             self.assertEqual(tex.count(r"\begin{definition}"), 2)
             self.assertNotIn("A member", tex)
 
-    def test_capture_requires_module_doc_and_matching_marker(self) -> None:
+    def test_legacy_explicit_capture_warns_once_and_preserves_groups(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            source = base / "main.lean"
+            legacy = (
+                "/-! Keep this paragraph outside the group. -/\n"
+                "/--\n@name Doubling\n@capture block\n@nl A pair of definitions.\n-/\n"
+                "def double (n : Nat) := n + n\n\n"
+                "/-- A member. -/\ndef four := double 2\n--myne:end\n"
+                "/-- @capture block -/\ntheorem checkFour : four = 4 := by rfl\n--myne:end\n"
+            )
+            source.write_text(legacy)
+            result = run("-i", "main.lean", "-f", "both", cwd=base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stderr.count("warning:"), 1, result.stderr)
+            self.assertIn("main.lean:2", result.stderr)
+            self.assertIn("2 legacy /-- captures", result.stderr)
+            self.assertIn("/-! ... -/ for @capture block", result.stderr)
+            files = [base / "out" / name for name in ("html/index.html", "html/dependencies.html",
+                                                      "tex/main.tex")]
+            expected = [path.read_bytes() for path in files]
+            self.assertEqual(expected[0].count(b'class="lean-block '), 2)
+            self.assertIn(b"\\label{four}", expected[2])
+
+            source.write_text(legacy.replace("/--\n@name", "/-!\n@name")
+                                    .replace("/-- @capture", "/-! @capture"))
+            result = run("-i", "main.lean", "-f", "both", cwd=base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("warning:", result.stderr)
+            self.assertEqual([path.read_bytes() for path in files], expected)
+
+    @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
+    def test_legacy_capture_allows_lean_analysis(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base / "Main.lean").write_text(
+                "/--\n@name Two facts\n@capture block\n@nl A shared description.\n-/\n"
+                "theorem first : True := by trivial\n"
+                "theorem second : True := by exact first\n--myne:end\n"
+                "/-- Reuse the second fact. -/\ntheorem third : True := by exact second\n"
+            )
+            result = run("-i", "Main.lean", "-a", cwd=base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("warning: Main.lean:1", result.stderr)
+            self.assertIn("1/1 files (100%)", result.stderr)
+            html = (base / "out/html/index.html").read_text()
+            self.assertIn("data-lean-goals", html)
+            self.assertNotIn("@capture", html)
+            graph = (base / "out/html/dependencies.html").read_text()
+            self.assertIn("This graph uses Lean's elaborated types", graph)
+            self.assertIn("class=dependency-edge", graph)
+
+    def test_capture_requires_valid_directive_and_matching_marker(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
             for source, error in (
-                ("/-- @capture block -/\ndef a := 0\n--myne:end", "/-!"),
+                ("/-- @capture block -/\ndef a := 0", "missing --myne:end"),
+                ("/-- @capture nope -/\ndef a := 0\n--myne:end", "@capture block"),
+                ("/-- A declaration. -/\ndef a := 0\n--myne:end", "without a preceding"),
                 ("/-! @capture block -/\n--myne:end", "empty"),
                 ("/-! @capture nope -/\ndef a := 0\n--myne:end", "@capture block"),
                 ("def a := 0\n--myne:end", "without a preceding"),

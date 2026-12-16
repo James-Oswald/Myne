@@ -486,10 +486,6 @@ static int capture_header(const File *f, size_t header, size_t close, int *annot
         if (lean_doc_tag(s + line, end - line, &tag, &len, &value)) {
             *annotated = 1;
             if (len == 7 && !memcmp(tag, "capture", 7)) {
-                if (s[header + 2] != '!') {
-                    die("%s: use /-! ... -/ for @capture block", f->rel);
-                    return 0;
-                }
                 size_t tail = end;
                 while (tail > line + value && isspace((unsigned char)s[tail - 1])) tail--;
                 if (explicit_block || tail - line - value != 5 ||
@@ -518,10 +514,11 @@ static size_t capture_marker(const char *s, size_t n, size_t i) {
 }
 
 /* Match once before include discovery so member docs are code in every pass.
-   An explicit opener stays selected. Otherwise use the most recent module doc. */
+   Either doc opener can explicitly start a group. Only module docs can do so implicitly. */
 void lean_find_captures(File *f) {
     const char *s = f->data;
     size_t n = strlen(s), header = n, begin = n, capacity = 0;
+    size_t legacy_count = 0, first_legacy = 0;
     int explicit_block = 0, annotated = 0;
     for (size_t i = 0; i < n;) {
         if (!explicit_block && lean_doc_at(s, n, i)) {
@@ -533,7 +530,7 @@ void lean_find_captures(File *f) {
             int tags;
             explicit_block = capture_header(f, i, close, &tags);
             if (failed) return;
-            if (s[i + 2] == '!') {
+            if (explicit_block || s[i + 2] == '!') {
                 header = i;
                 begin = close + 2;
                 annotated = tags;
@@ -547,7 +544,7 @@ void lean_find_captures(File *f) {
             continue;
         }
         if (header == n) {
-            die("%s: --myne:end without a preceding /-! ... -/ block", f->rel);
+            die("%s: --myne:end without a preceding /-! comment or @capture block", f->rel);
             return;
         }
         size_t end = i;
@@ -556,7 +553,10 @@ void lean_find_captures(File *f) {
             die("empty @capture block in %s", f->rel);
             return;
         }
-        if (!annotated) {
+        if (s[header + 2] == '-') {
+            if (!legacy_count) first_legacy = header;
+            legacy_count++;
+        } else if (!annotated) {
             size_t line = 1;
             for (size_t j = 0; j < header; j++) line += s[j] == '\n';
             fprintf(stderr, "myne: warning: %s:%zu: implicit /-! capture has no @ tags. "
@@ -571,6 +571,13 @@ void lean_find_captures(File *f) {
         header = n;
         explicit_block = 0;
         i = next;
+    }
+    if (legacy_count) {
+        size_t line = 1;
+        for (size_t j = 0; j < first_legacy; j++) line += s[j] == '\n';
+        fprintf(stderr, "myne: warning: %s:%zu: accepted %zu legacy /-- capture%s. "
+                "Use /-! ... -/ for @capture block.\n", f->rel, line, legacy_count,
+                legacy_count == 1 ? "" : "s");
     }
     if (explicit_block) die("missing --myne:end for @capture block in %s", f->rel);
 }

@@ -36,7 +36,7 @@ same line as the tag.
 | `@formula` | Displays a formula below the statement. Myne adds `$$` delimiters if omitted. | `@formula n + 0 = n` |
 | `@proof` | Adds a proof in words. Myne keeps the inferred declaration kind, or uses theorem if the kind is unknown. | `@proof This follows from the definition of addition.` |
 | `@type` | Overrides the declaration kind in HTML and TeX. Accepts `def`, `lemma`, `theorem`, or `corollary`. | `@type lemma` |
-| `@capture` | Marks a `/-! ... -/` module comment as the start of a group. Requires a standalone `--myne:end` line. | `@capture block` |
+| `@capture` | Starts a [group of declarations](#capture-blocks). Requires a standalone `--myne:end` line. | `@capture block` |
 | `@statementReview` | Records human review of a definition, lemma, theorem, or corollary statement. | `@statementReview pending` |
 | `@proofReview` | Records human review of a lemma, theorem, or corollary proof, independently of its statement. | `@proofReview changes-requested` |
 
@@ -77,8 +77,9 @@ comment has no recognized Myne tags, Myne still captures the group and warns
 with the file and line so you can check for accidental capture of ordinary
 prose.
 
-To migrate an existing `/--` comment containing `@capture block`, change its
-opener to `/-!`.
+Older `/--` comments with an explicit `@capture block` still work. Myne
+warns once per file and reports the first affected line. Change the group
+opener to `/-!` to silence the warning. Keep `/--` for individual declarations.
 
 ```lean
 /-!

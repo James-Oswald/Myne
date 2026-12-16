@@ -233,7 +233,7 @@ class LeanCacheTests(unittest.TestCase):
 """)
         b = self.root / "B.lean"
         b.write_text(b.read_text() + '#eval IO.FS.writeFile "B.ready" "yes"\n')
-        self.analysis("--lean-workers", "1", "--no-cache")
+        self.analysis("-j", "1", "-n")
         serial = self.passes()
         self.assertEqual([name for name, _ in serial], names)
         self.assertEqual(len({pid for _, pid in serial}), 1)

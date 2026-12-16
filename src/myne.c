@@ -306,57 +306,123 @@ static int build(int compile_pdf) {
     return failed ? -1 : 0;
 }
 
-/* Poll source and asset timestamps, excluding the output directory itself. */
+typedef struct {
+    char key;
+    const char *name, *value, *help;
+} Option;
+
+static const Option options[] = {
+    {'i', NULL, "PATH", "Use a project directory or a Lean or TeX root file."},
+    {'c', "--config", "FILE", "Read this manifest instead of myne.toml."},
+    {'f', NULL, "FORMAT", "Generate html, tex or both."},
+    {'o', NULL, "DIR", "Set the output directory."},
+    {'s', NULL, "STYLE", "Use plain, verso, hutter or a CSS file."},
+    {'P', "--pdf", NULL, "Compile the PDF with latexmk (tex or both)."},
+    {'w', "--watch", NULL, "Rebuild when project files change."},
+    {'S', "--serve", NULL, "Watch and serve a live preview (html or both)."},
+    {'p', "--port", "N", "Prefer this preview port (default 8000)."},
+    {'H', "--lean-hover", NULL, "Show Lean hovers and tactic goals in HTML."},
+    {'d', "--elaborated-deps", NULL, "Use Lean to compute dependency edges."},
+    {'a', "--lean-analysis", NULL, "Enable hovers and dependencies in one Lean pass."},
+    {'j', "--lean-workers", "N", "Use 1 or 2 Lean workers (default 2)."},
+    {'n', "--no-cache", NULL, "Skip Lean analysis cache reads and writes."},
+    {'h', "--help", NULL, "Print this help and exit."},
+};
+
+static const Option *find_option(const char *arg) {
+    for (size_t i = 0; i < sizeof(options) / sizeof(*options); i++) {
+        const Option *opt = &options[i];
+        if ((arg[0] == '-' && arg[1] == opt->key && !arg[2]) ||
+            (opt->name && !strcmp(arg, opt->name))) {
+            return opt;
+        }
+    }
+    return NULL;
+}
 
 static void usage(void) {
-    puts("Usage: myne [-i root|project-dir] [-f html|tex|both] [-o outputDir] [-s style] [--config "
-         "file] "
-         "[--lean-hover] [--elaborated-deps] [--lean-analysis] [--lean-workers 1|2] [--no-cache] [--pdf] [--watch] [--serve] [--port N]\n"
-         "  --lean-hover       Show Lean expressions, inferred types, declaration comments and tactic goals in HTML.\n"
-         "  --elaborated-deps  Build the HTML dependency graph from Lean's elaborated declarations.\n"
-         "  --lean-analysis    Enable both features with one Lean pass per source file.\n"
-         "  --lean-workers N   Use at most 1 or 2 Lean workers (default: 2).\n"
-         "  --no-cache         Run Lean analysis without reading or writing its cache.");
+    puts("Usage: myne [options]\n");
+    for (size_t i = 0; i < sizeof(options) / sizeof(*options); i++) {
+        const Option *opt = &options[i];
+        char label[64];
+        snprintf(label, sizeof(label), "-%c%s%s%s%s", opt->key, opt->name ? ", " : "",
+                 opt->name ? opt->name : "", opt->value ? " " : "", opt->value ? opt->value : "");
+        printf("  %-24s%s\n", label, opt->help);
+    }
 }
 
 int main(int argc, char **argv) {
+    /* Help takes precedence even if another option is incomplete. */
     for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) {
+        const Option *opt = find_option(argv[i]);
+        if (opt && opt->key == 'h') {
             usage();
             return 0;
         }
     }
     int watch = 0, serve = 0, explicit_config = 0, pdf = 0;
-    char *input_arg = ".";
-    int input_is_dir = 1;
+    int hover = 0, deps = 0;
+    char *input_arg = ".", *format_arg = NULL, *output_arg = NULL, *style_arg = NULL;
     format = xstrdup("html");
     style = xstrdup("plain");
     page_heading = xstrdup("section");
     snprintf(output, sizeof(output), "out");
     snprintf(config_path, sizeof(config_path), "myne.toml");
     for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--config") && i + 1 < argc) {
-            snprintf(config_path, sizeof(config_path), "%s", argv[++i]);
-#ifdef _WIN32
-            normalize_path(config_path);
-#endif
+        const Option *opt = find_option(argv[i]);
+        if (!opt || (opt->value && i + 1 == argc)) {
+            usage();
+            die("unknown or incomplete option %s", argv[i]);
+            return 1;
+        }
+        char *value = opt->value ? argv[++i] : NULL;
+        switch (opt->key) {
+        case 'c':
+            snprintf(config_path, sizeof(config_path), "%s", value);
             explicit_config = 1;
-        } else if (!strcmp(argv[i], "-i") && i + 1 < argc) {
-            input_arg = argv[++i];
-#ifdef _WIN32
-            normalize_path(input_arg);
-#endif
+            break;
+        case 'i': input_arg = value; break;
+        case 'f': format_arg = value; break;
+        case 'o': output_arg = value; break;
+        case 's': style_arg = value; break;
+        case 'P': pdf = 1; break;
+        case 'w': watch = 1; break;
+        case 'S': serve = watch = live = 1; break;
+        case 'H': hover = 1; break;
+        case 'd': deps = 1; break;
+        case 'a': hover = deps = 1; break;
+        case 'n': lean_cache_enabled = 0; break;
+        case 'p': {
+            char *end;
+            errno = 0;
+            long parsed = strtol(value, &end, 10);
+            if (errno || end == value || *end || parsed < 1 || parsed > 65535) {
+                die("invalid port %s", value);
+                return 1;
+            }
+            port = (int)parsed;
+            break;
+        }
+        case 'j':
+            if (strcmp(value, "1") && strcmp(value, "2")) {
+                die("--lean-workers must be 1 or 2");
+                return 1;
+            }
+            lean_workers = value[0] - '0';
+            break;
         }
     }
-    if (input_arg) {
-        struct stat st;
-        input_is_dir = !stat(input_arg, &st) && S_ISDIR(st.st_mode);
-        if (input_is_dir && !explicit_config) {
-            char *manifest = join(input_arg, "myne.toml");
-            snprintf(config_path, sizeof(config_path), "%s", manifest);
-            free(manifest);
-            explicit_config = 1;
-        }
+#ifdef _WIN32
+    normalize_path(config_path);
+    normalize_path(input_arg);
+#endif
+    struct stat st;
+    int input_is_dir = !stat(input_arg, &st) && S_ISDIR(st.st_mode);
+    if (input_is_dir && !explicit_config) {
+        char *manifest = join(input_arg, "myne.toml");
+        snprintf(config_path, sizeof(config_path), "%s", manifest);
+        free(manifest);
+        explicit_config = 1;
     }
     char *config_abs = NULL;
     if (access(config_path, R_OK) == 0) {
@@ -385,68 +451,17 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
     normalize_path(basedir);
 #endif
-    for (int i = 1; i < argc; i++) {
-        char *a = argv[i];
-        if (!strcmp(a, "--config") && i + 1 < argc) {
-            i++;
-            continue;
-        }
-        if ((!strcmp(a, "-i") || !strcmp(a, "-f") || !strcmp(a, "-o") || !strcmp(a, "-s") ||
-             !strcmp(a, "--port") || !strcmp(a, "--lean-workers")) &&
-            i + 1 < argc) {
-            char *v = argv[++i];
-            if (!strcmp(a, "-i")) {
-                if (!input_is_dir) {
-                    root = v;
-                }
-            } else if (!strcmp(a, "-f")) {
-                format = v;
-            } else if (!strcmp(a, "-o")) {
-                snprintf(output, sizeof(output), "%s", v);
+    /* Apply command-line overrides after loading the selected manifest. */
+    if (!input_is_dir) root = input_arg;
+    if (format_arg) format = format_arg;
+    if (style_arg) style = style_arg;
+    if (hover) lean_hover_enabled = 1;
+    if (deps) elaborated_dependency_graph = 1;
+    if (output_arg) {
+        snprintf(output, sizeof(output), "%s", output_arg);
 #ifdef _WIN32
-                normalize_path(output);
+        normalize_path(output);
 #endif
-            } else if (!strcmp(a, "-s")) {
-                style = v;
-            } else if (!strcmp(a, "--lean-workers")) {
-                if (strcmp(v, "1") && strcmp(v, "2")) {
-                    die("--lean-workers must be 1 or 2");
-                    return 1;
-                }
-                lean_workers = v[0] - '0';
-            } else {
-                char *end;
-                errno = 0;
-                long parsed = strtol(v, &end, 10);
-                if (errno || end == v || *end || parsed < 1 || parsed > 65535) {
-                    die("invalid port %s", v);
-                    return 1;
-                }
-                port = (int)parsed;
-            }
-        } else if (!strcmp(a, "--pdf")) {
-            pdf = 1;
-        } else if (!strcmp(a, "--watch")) {
-            watch = 1;
-        } else if (!strcmp(a, "--elaborated-deps")) {
-            elaborated_dependency_graph = 1;
-        } else if (!strcmp(a, "--lean-hover")) {
-            lean_hover_enabled = 1;
-        } else if (!strcmp(a, "--lean-analysis")) {
-            lean_hover_enabled = 1;
-            elaborated_dependency_graph = 1;
-        } else if (!strcmp(a, "--no-cache")) {
-            lean_cache_enabled = 0;
-        } else if (!strcmp(a, "--serve")) {
-            serve = watch = live = 1;
-        } else if (!strcmp(a, "-h") || !strcmp(a, "--help")) {
-            usage();
-            return 0;
-        } else {
-            usage();
-            die("unknown or incomplete option %s", a);
-            return 1;
-        }
     }
     if (!root || (strcmp(format, "html") && strcmp(format, "tex") && strcmp(format, "both"))) {
         usage();

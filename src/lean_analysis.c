@@ -46,7 +46,7 @@ static void stop_worker(LeanWorker *w) {
     memset(w, 0, sizeof(*w));
 }
 
-/* The helper reserves stdout for acknowledgments; Lean diagnostics go to stderr. */
+/* The helper reserves stdout for progress and acknowledgments; Lean diagnostics go to stderr. */
 static int spawn_worker(LeanWorker *w, const char *lake, const char *helper) {
 #ifdef _WIN32
     SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, TRUE};
@@ -139,27 +139,6 @@ static int start_worker(LeanWorker *w, const char *lake, Hash environment) {
     free(helper);
     if (!ok) stop_worker(w);
     return ok;
-}
-
-static char *analyze_one(LeanWorker *w, int file, const char *mode, int cacheable) {
-    char *original = join(basedir, files[file].rel);
-    char *path = join(w->dir, "original"), *snapshot = join(w->dir, "snapshot");
-    char *records = join(w->dir, "records"), *result = NULL;
-    unlink(records);
-    if (!write_all(path, original, strlen(original)) &&
-        !write_all(snapshot, files[file].data, strlen(files[file].data)) &&
-        fprintf(w->requests, "%s%s\n", cacheable ? "" : "no-cache ", mode) >= 0 && !fflush(w->requests)) {
-        char line[256];
-        while (fgets(line, sizeof(line), w->replies)) {
-            line[strcspn(line, "\r\n")] = 0;
-            if (!strcmp(line, "MYNE_ERROR")) break;
-            if (!strcmp(line, "MYNE_OK")) { result = read_all(records); break; }
-            if (*line) fprintf(stderr, "%s\n", line);
-        }
-    }
-    unlink(path); unlink(snapshot); unlink(records);
-    free(path); free(snapshot); free(original); free(records);
-    return result;
 }
 
 /* The source hash uses the exact bytes rendered by Myne (including CRLF).
@@ -385,26 +364,10 @@ static int can_redraw_progress(void) {
 #endif
 }
 
-static void analysis_progress(int done, int total, const char *next, double start, int redraw) {
-    /* End each update with a newline so Lean errors appear on their own line. */
-    if (redraw && done) fputs("\033[F\033[2K", stderr);
-    int filled = 16 * done / total;
-    fprintf(stderr, "myne: Lean analysis [%.*s%.*s] %d/%d files (%d%%)",
-            filled, "################", 16 - filled, "................",
-            done, total, 100 * done / total);
-    if (next) {
-        if (done && start >= 0) {
-            double elapsed = analysis_time() - start;
-            if (elapsed >= 0) {
-                double remaining = elapsed * (total - done) / done;
-                fprintf(stderr, ", ~%.0fs left", remaining < 1 ? 1.0 : remaining);
-            }
-        }
-        fprintf(stderr, ": %s", next);
-    }
-    fputc('\n', stderr);
-    fflush(stderr);
-}
+typedef struct {
+    unsigned done, total;
+    int file;
+} HoverProgress;
 
 /* Each process owns its pipes and scratch directory. Only the Lean request
  * runs concurrently; cache signatures, rendering records and progress share
@@ -417,6 +380,8 @@ typedef struct {
     Hash env;
     int count, next, done, parsed, bad, cacheable, redraw;
     double start;
+    int drawn;
+    HoverProgress hovers[2];
     char *records[MAX_FILES];
 } AnalysisBatch;
 
@@ -425,6 +390,77 @@ typedef struct {
     LeanWorker *worker;
     int index;
 } AnalysisLane;
+
+static void progress_bar(const char *label, unsigned done, unsigned total, const char *unit) {
+    int filled = (int)(16ULL * done / total);
+    fprintf(stderr, "myne: %s [%.*s%.*s] %u/%u %s (%u%%)",
+            label, filled, "################", 16 - filled, "................",
+            done, total, unit, (unsigned)(100ULL * done / total));
+}
+
+/* Keep the file count and up to two active hover bars together on a terminal.
+ * In logs, only append the line that changed. */
+static void analysis_progress(AnalysisBatch *b, const HoverProgress *changed) {
+    if (b->redraw) {
+        for (int i = 0; i < b->drawn; i++) fputs("\033[F\033[2K", stderr);
+    }
+    b->drawn = 0;
+    if (b->redraw || !changed) {
+        progress_bar("Lean analysis", b->done, b->count, "files");
+        if (b->done < b->count) {
+            if (b->done && b->start >= 0) {
+                double elapsed = analysis_time() - b->start;
+                if (elapsed >= 0) {
+                    double remaining = elapsed * (b->count - b->done) / b->done;
+                    fprintf(stderr, ", ~%.0fs left", remaining < 1 ? 1.0 : remaining);
+                }
+            }
+            fprintf(stderr, ": %s", files[b->misses[b->parsed]].rel);
+        }
+        fputc('\n', stderr);
+        b->drawn++;
+    }
+    for (int i = 0; i < 2; i++) {
+        const HoverProgress *h = &b->hovers[i];
+        if (!h->total || (!b->redraw && h != changed)) continue;
+        progress_bar("Lean hovers", h->done, h->total, "targets");
+        fprintf(stderr, ": %s\n", files[h->file].rel);
+        b->drawn++;
+    }
+    fflush(stderr);
+}
+
+static char *analyze_one(AnalysisBatch *b, LeanWorker *w, int file) {
+    char *original = join(basedir, files[file].rel);
+    char *path = join(w->dir, "original"), *snapshot = join(w->dir, "snapshot");
+    char *records = join(w->dir, "records"), *result = NULL;
+    unlink(records);
+    if (!write_all(path, original, strlen(original)) &&
+        !write_all(snapshot, files[file].data, strlen(files[file].data)) &&
+        fprintf(w->requests, "%s%s\n", b->cacheable ? "" : "no-cache ", b->mode) >= 0 && !fflush(w->requests)) {
+        char line[256];
+        while (fgets(line, sizeof(line), w->replies)) {
+            line[strcspn(line, "\r\n")] = 0;
+            if (!strcmp(line, "MYNE_ERROR")) break;
+            if (!strcmp(line, "MYNE_OK")) { result = read_all(records); break; }
+            unsigned done, total;
+            if (sscanf(line, "MYNE_HOVERS\t%u\t%u", &done, &total) == 2 && total && done <= total) {
+                pthread_mutex_lock(&b->lock);
+                HoverProgress *h = &b->hovers[w == &extra];
+                /* Limit redirected output to milestones, even on very long proofs. */
+                int show = b->redraw || !done || done == total || 10ULL * done / total !=
+                           10ULL * h->done / total;
+                *h = (HoverProgress){done, total, file};
+                if (show && b->bad < 0) analysis_progress(b, h);
+                if (done == total) h->total = 0;
+                pthread_mutex_unlock(&b->lock);
+            } else if (*line) fprintf(stderr, "%s\n", line);
+        }
+    }
+    unlink(path); unlink(snapshot); unlink(records);
+    free(path); free(snapshot); free(original); free(records);
+    return result;
+}
 
 static void accept_records(AnalysisBatch *b, LeanWorker *w, int index, char *records) {
     int file = b->misses[index];
@@ -439,17 +475,14 @@ static void accept_records(AnalysisBatch *b, LeanWorker *w, int index, char *rec
         b->records[i] = NULL;
     }
     b->done++;
-    if (b->done < b->count && b->bad < 0) {
-        int pending = b->next < b->count ? b->next : b->parsed;
-        analysis_progress(b->done, b->count, files[b->misses[pending]].rel, b->start, b->redraw);
-    }
+    if (b->done < b->count && b->bad < 0) analysis_progress(b, NULL);
 }
 
 static void *run_lane(void *arg) {
     AnalysisLane *lane = arg;
     AnalysisBatch *b = lane->batch;
     for (int i = lane->index; i < b->count;) {
-        char *records = analyze_one(lane->worker, b->misses[i], b->mode, b->cacheable);
+        char *records = analyze_one(b, lane->worker, b->misses[i]);
         pthread_mutex_lock(&b->lock);
         if (records) accept_records(b, lane->worker, i, records);
         else if (b->bad < 0) b->bad = i;
@@ -464,7 +497,7 @@ static void analyze_misses(const int *misses, int count, const char *mode, int c
     AnalysisBatch batch = {.lock = PTHREAD_MUTEX_INITIALIZER, .misses = misses, .count = count,
                            .mode = mode, .cacheable = cacheable, .paths = paths, .env = env,
                            .bad = -1, .redraw = can_redraw_progress(), .start = analysis_time()};
-    analysis_progress(0, count, files[misses[0]].rel, batch.start, batch.redraw);
+    analysis_progress(&batch, NULL);
     char *manifest = lake ? join(lake, "lake-manifest.json") : NULL;
     int bootstrap = manifest && !primary.dir && stamp(manifest) == -1;
     free(manifest);
@@ -476,7 +509,7 @@ static void analyze_misses(const int *misses, int count, const char *mode, int c
     /* In a new workspace, let the first Lake process create the manifest
      * before starting a second Lake process or writing any cache keys. */
     if (bootstrap) {
-        char *records = analyze_one(&primary, misses[0], mode, cacheable);
+        char *records = analyze_one(&batch, &primary, misses[0]);
         if (!records) { batch.bad = 0; goto finish; }
         primary.environment = batch.env = environment_key(&lake);
         batch.next = 1;
@@ -502,7 +535,7 @@ finish:
         stop_worker(&primary);
     }
     for (int i = batch.parsed; i < count; i++) free(batch.records[i]);
-    if (!failed) analysis_progress(count, count, NULL, batch.start, batch.redraw);
+    if (!failed) analysis_progress(&batch, NULL);
     pthread_mutex_destroy(&batch.lock);
 }
 

@@ -6,6 +6,8 @@ open Lean Elab
 private def encode (s : String) : String :=
   s.replace "\\" "\\\\" |>.replace "\n" "\\n" |>.replace "\r" "\\r" |>.replace "\t" "\\t"
 
+private abbrev TermCache := Std.HashMap (ExprStructEq × Array (Name × ExprStructEq)) Nat
+
 -- Emit each constant's documentation once per file. An undocumented constant
 -- can still belong to a captured group in another chapter of the document.
 private structure HoverDocs where
@@ -13,7 +15,6 @@ private structure HoverDocs where
   locals : NameMap Nat := {}
   count : Nat := 0
   values : Std.HashMap String Nat := {}
-  terms : Std.HashMap (ExprStructEq × Array (Name × ExprStructEq)) Nat := {}
 
 -- A constant's source position identifies its defining occurrence, even for
 -- constructors and notation. Keep its module and name for imported uses.
@@ -103,6 +104,8 @@ private structure HoverWriter where
   env : Environment
   docs : IO.Ref HoverDocs
   map : FileMap
+  treeTerms : IO.Ref TermCache
+  targetTerms : IO.Ref TermCache
 
 -- Write a value once, after its children. The same local or constant can
 -- occur many times across successive goals, types and expressions.
@@ -142,13 +145,20 @@ private partial def renderCode (code : Widget.CodeWithInfos)
 private partial def HoverWriter.term (w : HoverWriter) (ctx : ContextInfo) (ti : TermInfo)
     (depth := 0) : IO Nat := do
   let e := ti.expr.consumeMData
-  -- Pretty-printing a binder can introduce fresh locals. Include their
-  -- names and types so shadowed and renamed variables remain distinct.
-  let vars := (collectFVars {} e).fvarIds.filterMap ti.lctx.find?
+  -- Delaboration can reuse a fresh local ID under different binders. Follow
+  -- types transitively: for (a : α), the binder for α matters as well.
+  let mut fv := collectFVars {} e
+  let mut i := 0
+  while h : i < fv.fvarIds.size do
+    if let some d := ti.lctx.find? fv.fvarIds[i] then
+      fv := collectFVars fv d.type
+    i := i + 1
+  let vars := fv.fvarIds.filterMap ti.lctx.find?
   let key := (ExprStructEq.mk e, vars.map fun d => (d.userName, ExprStructEq.mk d.type))
-  let cacheable := !e.hasMVar && vars.all fun d => !d.type.hasMVar
-  if cacheable then
-    if let some id := (← w.docs.get).terms[key]? then return id
+  -- Metavariables can be assigned differently at the next source position.
+  -- Still visit each node only once within this term or proof state.
+  let cache := if e.hasMVar || vars.any (·.type.hasMVar) then w.targetTerms else w.treeTerms
+  if let some id := (← cache.get)[key]? then return id
   let name? := termName? ctx ti
   -- Some backtracked terms no longer have enough context for printing.
   let (type, expr) ← try
@@ -163,7 +173,7 @@ private partial def HoverWriter.term (w : HoverWriter) (ctx : ContextInfo) (ti :
     else if let .fvar id := e then localId w.out w.docs id
     else pure 0
   -- Mark the in-progress value to break cycles before visiting its children.
-  if cacheable then w.docs.modify fun d => { d with terms := d.terms.insert key 0 }
+  cache.modify (·.insert key 0)
   -- Sorts ascend indefinitely. Avoid re-entering the expression being
   -- described, and bound expansion of pathological custom delaborators.
   let annotate := fun (code : Widget.CodeWithInfos) => do
@@ -172,7 +182,7 @@ private partial def HoverWriter.term (w : HoverWriter) (ctx : ContextInfo) (ti :
     renderCode code fun subCtx sub =>
       if sub.expr.consumeMData == e then pure 0 else w.term subCtx sub (depth + 1)
   let id ← w.value doc (← annotate type) (← annotate expr)
-  if cacheable then w.docs.modify fun d => { d with terms := d.terms.insert key id }
+  cache.modify (·.insert key id)
   return id
 
 private def HoverWriter.goals (w : HoverWriter) (ctx : ContextInfo)
@@ -207,18 +217,23 @@ private def proofStep? (ti : TacticInfo) : Option (MetavarContext × List MVarId
   | `Lean.Parser.Tactic.tacticSeq | `Lean.Parser.Tactic.tacticSeq1Indented => none
   | _ => some (ti.mctxAfter, ti.goalsAfter)
 
-private def writeInfo (out : IO.FS.Handle) (env : Environment) (docs : IO.Ref HoverDocs)
-    (ctx : ContextInfo) (info : Info) : IO Unit := do
-  let some range := info.range? | return
-  if range.start >= range.stop || info.stx.isOfKind nullKind then return
+private def hoverRange? (info : Info) : Option Syntax.Range := do
+  match info with
+  | .ofTermInfo ti => guard (!ti.expr.isSyntheticSorry)
+  | .ofTacticInfo ti => guard (proofStep? ti).isSome
+  | _ => none
+  let range ← info.range?
+  guard (range.start < range.stop && !info.stx.isOfKind nullKind)
+  return range
+
+private def writeInfo (w : HoverWriter) (ctx : ContextInfo) (info : Info)
+    (range : Syntax.Range) : IO Unit := do
   let offsets := s!"{range.start.byteIdx}\t{range.stop.byteIdx}"
-  let w : HoverWriter := ⟨out, env, docs, ctx.fileMap⟩
   match info with
   | .ofTermInfo ti =>
-    if ti.expr.isSyntheticSorry then return
     let id ← w.term ctx ti
     if id == 0 then return
-    let ids := (← docs.get).ids
+    let ids := (← w.docs.get).ids
     let binder := match termName? ctx ti with
       | some name => (ids.find? name).bind Prod.snd == some range.start.byteIdx
       | none => ti.isBinder && ti.expr.consumeMData.isFVar
@@ -230,14 +245,42 @@ private def writeInfo (out : IO.FS.Handle) (env : Environment) (docs : IO.Ref Ho
       else if ti.stx.isIdent && ti.expr.consumeMData.isConst &&
           (ti.stx.getHeadInfo matches .synthetic ..) then "head"
       else "term"
-    out.putStrLn s!"MYNE_HOVER\t{kind}\t{offsets}\t{id}"
+    w.out.putStrLn s!"MYNE_HOVER\t{kind}\t{offsets}\t{id}"
   | .ofTacticInfo ti =>
     let some (mctx, goals) := proofStep? ti | return
     let ctx := { ctx with mctx }
     let state ← try w.goals ctx goals catch _ =>
       try pure { text := (← ctx.ppGoals goals).pretty.trimAscii.toString } catch _ => return
-    out.putStrLn s!"MYNE_HOVER\ttactic\t{offsets}\t0\t{encode state.text}\t{state.ranges}"
+    w.out.putStrLn s!"MYNE_HOVER\ttactic\t{offsets}\t0\t{encode state.text}\t{state.ranges}"
   | _ => return
+
+-- Count source terms and proof steps in the already elaborated trees. Recursive
+-- tooltip values share work and have no predictable total of their own.
+private def writeHovers (out : IO.FS.Handle) (reply : IO.FS.Stream) (state : Command.State) : IO Unit := do
+  let trees := state.infoState.trees
+  let total := trees.foldl (init := 0) fun n tree =>
+    tree.foldInfo (fun _ info n => if (hoverRange? info).isSome then n + 1 else n) n
+  if total == 0 then return
+  let report := fun (done : Nat) => do
+    reply.putStrLn s!"MYNE_HOVERS\t{done}\t{total}"
+    reply.flush
+  report 0
+  let docs ← IO.mkRef ({} : HoverDocs)
+  let completed ← IO.mkRef 0
+  let lastUpdate ← IO.mkRef (← IO.monoMsNow)
+  for tree in trees do
+    docs.modify fun d => { d with locals := {} }
+    let treeTerms ← IO.mkRef ({} : TermCache)
+    tree.visitM' (m := IO) (postNode := fun ctx info _ => do
+      let some range := hoverRange? info | return
+      let w := ⟨out, state.env, docs, ctx.fileMap, treeTerms, ← IO.mkRef {}⟩
+      writeInfo w ctx info range
+      let done ← completed.modifyGet fun n => (n + 1, n + 1)
+      let now ← IO.monoMsNow
+      if done < total && now - (← lastUpdate.get) >= 200 then
+        report done
+        lastUpdate.set now)
+  report total
 
 -- The executable and manifest are tracked separately. Only Git checkouts pinned
 -- by Lake are immutable here; path dependencies still contribute actual files.
@@ -284,7 +327,7 @@ private def loadHeader (header : HeaderSyntax) (opts : Options) (messages : Mess
     last.set (some ⟨header.imports, header.isModule, env⟩)
   return (env, msgs)
 
-private def analyze (dir : System.FilePath) (mode : String) (cacheInputs : Bool)
+private def analyze (dir : System.FilePath) (reply : IO.FS.Stream) (mode : String) (cacheInputs : Bool)
     (pinned : Array String) (last : IO.Ref (Option ImportedHeader)) : IO UInt32 := do
   -- Loading imported parser and elaborator extensions requires the ordinary
   -- Lean frontend initializer setup, including when Init is the only import.
@@ -326,12 +369,8 @@ private def analyze (dir : System.FilePath) (mode : String) (cacheInputs : Bool)
       if let some src ← srcPath.findModuleWithExt "lean" mod then
         out.putStrLn s!"MYNE_INPUT\t{cwd / src}"
   if mode != "deps" then
-    let docs ← IO.mkRef ({} : HoverDocs)
     out.putStrLn s!"MYNE_HOVER\tmodule\t{encode mainModule.toString}"
-    for tree in state.commandState.infoState.trees do
-      docs.modify fun d => { d with locals := {}, terms := {} }
-      tree.visitM' (m := IO) (postNode := fun ctx info _ =>
-        writeInfo out state.commandState.env docs ctx info)
+    writeHovers out reply state.commandState
   if mode != "hover" then
     let env := state.commandState.env
     -- map₂ contains this module's declarations; map₁ contains its imports.
@@ -359,7 +398,8 @@ def main (args : List String) : IO UInt32 := do
     let rc ← try
       IO.Process.setCurrentDir cwd
       let input := IO.FS.Stream.ofBuffer (← IO.mkRef {})
-      IO.withStdin input <| IO.withStdout (← IO.getStderr) (analyze dir mode (!line.startsWith "no-cache ") pinned last)
+      IO.withStdin input <| IO.withStdout (← IO.getStderr)
+        (analyze dir reply mode (!line.startsWith "no-cache ") pinned last)
     catch e =>
       IO.eprintln e
       pure 1

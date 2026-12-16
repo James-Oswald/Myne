@@ -2,32 +2,34 @@
 
 Run `myne` in the directory containing `myne.toml`, or pass a directory
 with `-i`. Command-line flags override the manifest for that invocation.
-In the repository, use `./bin/myne` in place of `myne`.
+You can mix short and long flags. Short flags are case-sensitive, so
+`-s` selects a style and `-S` starts the preview server. Run `myne -h`
+for the full list. In the repository, use `./bin/myne` in place of `myne`.
 
 ## Common commands
 
 ```sh
-./bin/myne -i examples/showcase -f html --serve
-./bin/myne -i examples/showcase -f both --pdf
-./bin/myne -i examples/basic -f html --lean-analysis
+./bin/myne -i examples/showcase -f html -S -p 8080
+./bin/myne -i examples/showcase -f both -P
+./bin/myne -i examples/basic -f html -a -j 1
 ```
 
 | Option | Effect |
 | --- | --- |
 | `-i PATH` | Use a project directory or a Lean or TeX root file. |
-| `--config FILE` | Read this manifest in place of `myne.toml`. |
+| `-c FILE`, `--config FILE` | Read this manifest in place of `myne.toml`. |
 | `-f FORMAT` | Generate `html`, `tex` or `both`. |
 | `-o DIR` | Change the output directory. Use an absolute path to write outside the project unambiguously. |
 | `-s STYLE` | Select `plain`, `verso`, `hutter` or a CSS file. |
-| `--pdf` | Run `latexmk` on the TeX root. Requires `tex` or `both`. |
-| `--watch` | Rebuild when sources or assets change. |
-| `--serve` | Watch, serve HTML on localhost and refresh the browser. Requires `html` or `both`. |
-| `--port N` | Prefer this port (1–65535). The default is 8000. |
-| `--lean-hover` | Show Lean expressions, inferred types, declaration comments and tactic goals in HTML. |
-| `--elaborated-deps` | Use Lean to find dependency edges. |
-| `--lean-analysis` | Enable both analysis features in one pass. |
-| `--lean-workers N` | Limit concurrent Lean processes to 1 or 2 (default 2). |
-| `--no-cache` | Bypass analysis cache reads and writes, including rebuilds. |
+| `-P`, `--pdf` | Run `latexmk` on the TeX root. Requires `tex` or `both`. |
+| `-w`, `--watch` | Rebuild when sources or assets change. |
+| `-S`, `--serve` | Watch, serve HTML on localhost and refresh the browser. Requires `html` or `both`. |
+| `-p N`, `--port N` | Prefer this port (1–65535). The default is 8000. |
+| `-H`, `--lean-hover` | Show Lean expressions, inferred types, declaration comments and tactic goals in HTML. |
+| `-d`, `--elaborated-deps` | Use Lean to find dependency edges. |
+| `-a`, `--lean-analysis` | Enable both analysis features in one pass. |
+| `-j N`, `--lean-workers N` | Limit concurrent Lean processes to 1 or 2 (default 2). |
+| `-n`, `--no-cache` | Bypass analysis cache reads and writes, including rebuilds. |
 | `-h`, `--help` | Print usage and exit. |
 
 If the preferred port is busy, follow the actual URL printed by Myne.
