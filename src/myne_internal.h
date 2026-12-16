@@ -152,7 +152,8 @@ extern int ndependency_nodes;
 extern LeanDependencyDecl *lean_dependency_decls;
 extern int nlean_dependency_decls, lean_dependency_cap;
 extern unsigned char *dependency_edge_cache;
-extern int dependency_edge_width, elaborated_dependency_graph, lean_hover_enabled;
+extern int dependency_edge_width, elaborated_dependency_graph;
+extern int lean_hover_enabled, formula_hover_enabled;
 extern int lean_cache_enabled, lean_workers;
 extern Bib bibs[MAX_BIB];
 extern int nbibs, ncites;
@@ -266,6 +267,6 @@ void *xmalloc(size_t n);
 char *xstrdup(const char *s);
 const char *myne_embedded_style(void);
 const char *myne_embedded_graph(void);
-const char *myne_embedded_runtime(void);
+int write_runtime(const char *path);
 
 #endif

@@ -1391,7 +1391,7 @@ static void code_html(const char *s, int segment) {
         hover.origin = segs[segment].source_offset + (size_t)(s - untrimmed);
         hover.end = hover.origin + n;
         hover.first = lean_hover_start(hover.file, hover.origin);
-        lean_hover_apps(b, hover.file, hover.first, hover.end);
+        if (formula_hover_enabled) lean_hover_apps(b, hover.file, hover.first, hover.end);
     }
     ch(b, '>');
     for (size_t i = 0; i < n;) {

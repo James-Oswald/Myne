@@ -350,7 +350,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   }
   if(dependencyGraph)mathOptions.ignoredClasses=['dependency-scroll']; // SVG text cannot contain KaTeX HTML.
   if(window.renderMathInElement)renderMathInElement(document.body,mathOptions);
-  if(hasHints&&window.renderMathInElement)mathHints=myneMathHovers(document);
+  if(hasHints&&window.renderMathInElement)mathHints=window.myneMathHovers?.(document);
   const referenceNotes=[...document.querySelectorAll('.reference-sidenote')];
   if(referenceNotes.length){
     const mobileNotes=new Map([...document.querySelectorAll('.mobile-notes .reference-note')]

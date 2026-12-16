@@ -339,8 +339,7 @@ void write_html(const char *dir) {
     unpack_katex(dst);
     free(dst);
     char *a = join(dir, "style.css"), *b = join(dir, "runtime.js");
-    if (write_all(a, myne_embedded_style(), strlen(myne_embedded_style())) ||
-        write_all(b, myne_embedded_runtime(), strlen(myne_embedded_runtime()))) {
+    if (write_all(a, myne_embedded_style(), strlen(myne_embedded_style())) || write_runtime(b)) {
         die("cannot write web assets");
     }
     free(a);

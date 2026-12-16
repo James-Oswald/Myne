@@ -27,7 +27,8 @@ for the full list. In the repository, use `./bin/myne` in place of `myne`.
 | `-p N`, `--port N` | Prefer this port (1–65535). The default is 8000. |
 | `-H`, `--lean-hover` | Show Lean expressions, inferred types, declaration comments and tactic goals in HTML. |
 | `-d`, `--elaborated-deps` | Use Lean to find dependency edges. |
-| `-a`, `--lean-analysis` | Enable both analysis features in one pass. |
+| `-a`, `--lean-analysis` | Enable Lean code hovers, proof states and elaborated dependencies in one pass. |
+| `-A`, `--full-analysis` | Add [LaTeX formula hovers](analysis.md#experimental-formula-hovers) to everything in `-a`. |
 | `-j N`, `--lean-workers N` | Limit concurrent Lean processes to 1 or 2 (default 2). |
 | `-n`, `--no-cache` | Bypass analysis cache reads and writes, including rebuilds. |
 | `-h`, `--help` | Print usage and exit. |
@@ -75,7 +76,8 @@ Set these under `[web]`.
 | `showHumanReview` | `true` | Show [review badges](human-review.md) where statuses are recorded. |
 | `dependencyGraph` | `"basic"` | Match names in text or use `"elaborated"` for [Lean analysis](analysis.md). |
 | `dependencyGraphLabels` | `"name"` | Use `"name"` to prefer `@name` for [node labels](analysis.md#read-a-dependency-graph) or `"lean"` to show Lean names for every node. |
-| `leanHover` | `false` | Enable experimental hover information from Lean. |
+| `leanHover` | `false` | Run Lean for code hovers and proof states, like `-H`. |
+| `formulaHover` | `false` | Add experimental hovers to rendered LaTeX when Lean code hovers are enabled. This setting alone never starts Lean. |
 
 ## Reference options
 

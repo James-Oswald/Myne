@@ -50,15 +50,17 @@ Myne uses `lean` for standalone files and `lake env lean` in a Lake project.
 Build imported modules with `lake build` first. Lean commands can execute
 code. These features apply only to the HTML part of a build.
 
-- `--lean-hover` shows expressions, inferred types and documentation on
-  hover and enables expandable proof states.
-- `--elaborated-deps` reads constants from elaborated types and proof terms.
+- `-H` (`--lean-hover`) shows expressions, inferred types and documentation
+  when you hover over Lean code and enables expandable proof states.
+- `-d` (`--elaborated-deps`) reads constants from elaborated types and proof terms.
   Imported declarations outside the document do not become nodes.
   Lean errors fail the build. If a name is missing or ambiguous after
   elaboration, Myne warns and uses text matching for that declaration,
   skipping ambiguous text matches. Other edges still use Lean's results.
-- `--lean-analysis` enables both features with one Lean pass per relevant
+- `-a` (`--lean-analysis`) enables both features with one Lean pass per relevant
   file, just like combining the two individual flags.
+- `-A` (`--full-analysis`) adds [LaTeX formula hovers](#experimental-formula-hovers)
+  to `-a`. The browser matches formulas using the same Lean results.
 
 Select the small arrow after `by` to see the initial goal. The arrow after
 each tactic shows the hypotheses and goals remaining after that step.
@@ -112,7 +114,23 @@ to close the tooltip.
 
 ### Experimental formula hovers
 
-With `--lean-hover` or `--lean-analysis`, try this declaration in a Lean file.
+Myne renders LaTeX with KaTeX in every mode. Hovers on the rendered
+formulas are off by default. Use `myne -S -A` to preview a project with
+formula hovers, Lean code hovers, proof states and elaborated dependencies.
+Switching between `-a` and `-A` reuses cached Lean analysis.
+
+To add formula hovers whenever code hovers are enabled, set this in
+`myne.toml`.
+
+```toml
+[web]
+formulaHover = true
+```
+
+This setting takes effect with `-H`, `-a` or `leanHover = true`. It leaves
+plain source builds and dependencies-only builds unchanged.
+
+Try this declaration in a Lean file.
 
 ```lean
 /--
@@ -205,7 +223,7 @@ During analysis, Myne reports cache hits and counts only files that still
 need Lean. After the first file finishes, it estimates the time left from
 the average time per completed file.
 
-With `-H` (`--lean-hover`) or `-a` (`--lean-analysis`), each active worker
+With Lean code hovers enabled, each active worker
 shows a **Lean hovers** bar after elaboration. It counts source terms and
 proof steps as Myne prepares their tooltips. Some terms have many nested
 types and expressions, so the bar can move unevenly. A one-file build

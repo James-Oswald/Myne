@@ -176,4 +176,15 @@ void project_assets(const char *rel, const char *html, const char *tex, int dept
 
 const char *myne_embedded_style(void) { return myne_style; }
 const char *myne_embedded_graph(void) { return myne_graph; }
-const char *myne_embedded_runtime(void) { return myne_runtime; }
+
+int write_runtime(const char *path) {
+    if (!lean_hover_enabled || !formula_hover_enabled)
+        return write_all(path, myne_runtime, sizeof(myne_runtime) - 1);
+    Buf runtime = {0};
+    add(&runtime, myne_math_hover);
+    ch(&runtime, '\n');
+    add(&runtime, myne_runtime);
+    int result = write_all(path, runtime.s, runtime.n);
+    free(runtime.s);
+    return result;
+}

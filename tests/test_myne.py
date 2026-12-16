@@ -26,6 +26,26 @@ class MyneTests(unittest.TestCase):
     def test_math_hovers_follow_lean_expression_ranges(self) -> None:
         subprocess.run(["node", str(REPO / "tests/math-hover.cjs")], check=True)
 
+    def test_formula_hover_setting_does_not_request_lean_analysis(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            config = base / "myne.toml"
+            (base / "Main.lean").write_text(
+                "/-- @formula $$A$$ -/\ntheorem exampleA (A : Prop) : A := missingProof\n"
+            )
+            config.write_text('root = "Main.lean"\n[web]\nformulaHover = true\n')
+            result = run(cwd=base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            html = (base / "out/html/index.html").read_text()
+            self.assertIn("$$A$$", html)
+            self.assertNotIn("data-lean-type", html)
+            self.assertNotIn("function myneMathHovers", (base / "out/html/runtime.js").read_text())
+
+            config.write_text('root = "Main.lean"\n[web]\nformulaHover = "sometimes"\n')
+            result = run(cwd=base)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("formulaHover must be true or false", result.stderr)
+
     @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
     def test_derivability_pointer_targets(self) -> None:
         browser = shutil.which("google-chrome") or shutil.which("chromium")
@@ -33,7 +53,7 @@ class MyneTests(unittest.TestCase):
             self.skipTest("Chrome or Chromium is required for browser hit testing")
         with tempfile.TemporaryDirectory() as temp:
             out = Path(temp)
-            result = run("-o", temp, "-f", "html", "--lean-hover", cwd=REPO / "examples/showcase")
+            result = run("-o", temp, "-f", "html", "-A", cwd=REPO / "examples/showcase")
             self.assertEqual(result.returncode, 0, result.stderr)
             page = out / "html/section-002.html"
             check = (REPO / "tests/derivability.js").read_text(encoding="utf-8")
@@ -206,7 +226,7 @@ class MyneTests(unittest.TestCase):
             passes = base / "passes.log"
             self.assertFalse(passes.exists())
             for flags in (("--lean-analysis",), ("--lean-hover", "--elaborated-deps"),
-                          ("-a",), ("-H", "-d")):
+                          ("-A",), ("-a",), ("-H", "-d"), ("--full-analysis",)):
                 with self.subTest(flags=flags):
                     result = run(*flags, cwd=base)
                     self.assertEqual(result.returncode, 0, result.stderr)
@@ -216,7 +236,13 @@ class MyneTests(unittest.TestCase):
                     else:
                         self.assertFalse(passes.exists(), "the equivalent flags should reuse the cache")
                         self.assertIn("reused Lean analysis for 1/1 files", result.stderr)
-                    self.assertIn("data-lean-goals", page.read_text(encoding="utf-8"))
+                    html = page.read_text(encoding="utf-8")
+                    self.assertIn("data-lean-goals", html)
+                    self.assertIn("data-lean-type", html)
+                    formulas = flags[0] in ("-A", "--full-analysis")
+                    runtime = (page.parent / "runtime.js").read_text(encoding="utf-8")
+                    self.assertEqual("data-lean-apps" in html, formulas)
+                    self.assertEqual("function myneMathHovers" in runtime, formulas)
                     graph = (base / "out/html/dependencies.html").read_text(encoding="utf-8")
                     self.assertIn("This graph uses Lean's elaborated types", graph)
                     self.assertIn('<path class=dependency-edge data-from=', graph)
@@ -293,10 +319,18 @@ class MyneTests(unittest.TestCase):
             self.assertTrue(all("data-lean-def" not in attrs for attrs, text in document.hints
                                 if text.strip() in ("id", "True", "∧")))
 
-            config.write_text('root = "Main.lean"\n[web]\nleanHover = true\n')
+            config.write_text('root = "Main.lean"\n[web]\nleanHover = true\nformulaHover = false\n')
             configured = run(cwd=base)
             self.assertEqual(configured.returncode, 0, configured.stderr)
             self.assertIn("data-lean-goals", page.read_text(encoding="utf-8"))
+            self.assertNotIn("data-lean-apps", page.read_text(encoding="utf-8"))
+            self.assertNotIn("function myneMathHovers", (page.parent / "runtime.js").read_text())
+            config.write_text('root = "Main.lean"\n[web]\nformulaHover = true\n')
+            configured = run("-H", cwd=base)
+            self.assertEqual(configured.returncode, 0, configured.stderr)
+            self.assertIn("data-lean-apps", page.read_text(encoding="utf-8"))
+            self.assertIn("function myneMathHovers", (page.parent / "runtime.js").read_text())
+            self.assertFalse(passes.exists())
 
     @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
     def test_proof_state_terms_and_nested_types(self) -> None:

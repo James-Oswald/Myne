@@ -669,6 +669,10 @@ void load_config(const char *path) {
             if (!config_bool(value, &lean_hover_enabled)) {
                 die("leanHover must be true or false");
             }
+        } else if (!strcmp(key, "formulaHover")) {
+            if (!config_bool(value, &formula_hover_enabled)) {
+                die("formulaHover must be true or false");
+            }
         } else if (!strcmp(key, "dependencyGraph")) {
             char *mode = unquote(value);
             if (!strcmp(mode, "basic")) elaborated_dependency_graph = 0;

@@ -323,7 +323,8 @@ static const Option options[] = {
     {'p', "--port", "N", "Prefer this preview port (default 8000)."},
     {'H', "--lean-hover", NULL, "Show Lean hovers and tactic goals in HTML."},
     {'d', "--elaborated-deps", NULL, "Use Lean to compute dependency edges."},
-    {'a', "--lean-analysis", NULL, "Enable hovers and dependencies in one Lean pass."},
+    {'a', "--lean-analysis", NULL, "Enable Lean code hovers and dependencies in one pass."},
+    {'A', "--full-analysis", NULL, "Enable -a plus experimental LaTeX formula hovers."},
     {'j', "--lean-workers", "N", "Use 1 or 2 Lean workers (default 2)."},
     {'n', "--no-cache", NULL, "Skip Lean analysis cache reads and writes."},
     {'h', "--help", NULL, "Print this help and exit."},
@@ -361,7 +362,7 @@ int main(int argc, char **argv) {
         }
     }
     int watch = 0, serve = 0, explicit_config = 0, pdf = 0;
-    int hover = 0, deps = 0;
+    int hover = 0, deps = 0, formulas = 0;
     char *input_arg = ".", *format_arg = NULL, *output_arg = NULL, *style_arg = NULL;
     format = xstrdup("html");
     style = xstrdup("plain");
@@ -391,6 +392,7 @@ int main(int argc, char **argv) {
         case 'H': hover = 1; break;
         case 'd': deps = 1; break;
         case 'a': hover = deps = 1; break;
+        case 'A': hover = deps = formulas = 1; break;
         case 'n': lean_cache_enabled = 0; break;
         case 'p': {
             char *end;
@@ -457,6 +459,7 @@ int main(int argc, char **argv) {
     if (style_arg) style = style_arg;
     if (hover) lean_hover_enabled = 1;
     if (deps) elaborated_dependency_graph = 1;
+    if (formulas) formula_hover_enabled = 1;
     if (output_arg) {
         snprintf(output, sizeof(output), "%s", output_arg);
 #ifdef _WIN32

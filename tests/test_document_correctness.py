@@ -22,6 +22,7 @@ class DocumentCorrectnessTests(unittest.TestCase):
             self.assertEqual(short_help.stdout, run("-c", "-h", cwd=base).stdout)
             self.assertIn("-S, --serve", short_help.stdout)
             self.assertIn("-a, --lean-analysis", short_help.stdout)
+            self.assertIn("-A, --full-analysis", short_help.stdout)
 
     def test_short_and_long_config_allow_manifest_overrides(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
