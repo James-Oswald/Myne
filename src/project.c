@@ -675,6 +675,12 @@ void load_config(const char *path) {
             else if (!strcmp(mode, "elaborated")) elaborated_dependency_graph = 1;
             else die("dependencyGraph must be basic or elaborated");
             free(mode);
+        } else if (!strcmp(key, "dependencyGraphLabels")) {
+            char *labels = unquote(value);
+            if (!strcmp(labels, "name")) web_graph_lean_labels = 0;
+            else if (!strcmp(labels, "lean")) web_graph_lean_labels = 1;
+            else die("dependencyGraphLabels must be name or lean");
+            free(labels);
         } else if (!strcmp(key, "texRoot")) {
             tex_root = unquote(value);
         } else if (!strcmp(key, "bibliography")) {

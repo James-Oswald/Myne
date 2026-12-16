@@ -320,7 +320,8 @@ size_t lean_hover_pick(int file, size_t block_end, size_t pos, size_t limit,
 static int capture_for(const HoverDoc *doc) {
     for (int i = 0; i < nsegs; i++) {
         const Segment *box = &segs[i];
-        if (!box->capture || doc->line < box->first_line || doc->line > box->last_line)
+        if (box->kind != SEG_BOX_OPEN || !box->capture ||
+            doc->line < box->first_line || doc->line > box->last_line)
             continue;
         const char *module = hover_files[box->file].module;
         if (module && !strcmp(module, doc->module)) return i;

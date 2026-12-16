@@ -718,6 +718,7 @@ void flatten(int id, int depth) {
                 Segment *code = appendix_capture ? &appendix_segs[nappendix_segs - 1]
                                                  : &segs[nsegs - 1];
                 code->file = id;
+                code->capture = capture != NULL;
                 code->source_offset = begin;
                 code->declaration_kind = declaration;
                 code->doc_name = hover_name;

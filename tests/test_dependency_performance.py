@@ -35,6 +35,60 @@ class DependencyPruningTests(unittest.TestCase):
     def test_spatial_projection_keeps_arrows_attached_through_orbit(self):
         subprocess.run(["node", str(Path(__file__).with_name("graph-space.cjs"))], check=True)
 
+    def test_node_labels_prefer_titles_only_for_their_own_declaration(self):
+        names, edges = self.render("""/-! # Labels -/
+/-- @name A starting value -/
+def seed := 1
+/-- No title. -/
+theorem plain : seed = 1 := rfl
+/-!
+@name
+One result
+@capture block
+-/
+theorem single : seed = 1 := plain
+--myne:end
+/-! @name Two results -/
+theorem left : seed = 1 := single
+theorem right : seed = 1 := left
+--myne:end
+/-! @capture block
+@name Shared even after pruning -/
+def unused := 2
+theorem survivor : True := trivial
+--myne:end
+""")
+        self.assertEqual(names, ["A starting value", "plain", "One result", "left", "right", "survivor"])
+        self.assertIn(("A starting value", "plain"), edges)
+        self.assertIn(("One result", "left"), edges)
+        self.assertIn(("left", "right"), edges)
+
+    def test_label_setting_changes_only_the_displayed_names(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "main.lean").write_text("""/-! # Labels -/
+/-- @name A & B -/
+theorem first : True := trivial
+/-- @name A & B -/
+theorem second : True := first
+""", encoding="utf-8")
+            config = root / "myne.toml"
+            for mode, expected in (("name", ["A &amp; B"] * 2), ("lean", ["first", "second"])):
+                config.write_text(f'root = "main.lean"\n[web]\ndependencyGraphLabels = "{mode}"\n')
+                result = run(cwd=root)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                html = (root / "out/html/dependencies.html").read_text(encoding="utf-8")
+                self.assertEqual(graph(html)[0], expected)
+                self.assertIn(f'<option value={mode} selected>', html)
+                self.assertIn('data-lean-name="first"', html)
+                self.assertIn('data-doc-name="A &amp; B"', html)
+                self.assertIn('data-from="0" data-to="1"', html)
+                self.assertIn('href="index.html#decl-2"', html)
+            config.write_text('root = "main.lean"\n[web]\ndependencyGraphLabels = "other"\n')
+            result = run(cwd=root)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("dependencyGraphLabels must be name or lean", result.stderr)
+
     def test_cascading_prune_and_stable_survivor_edges(self):
         source = """/-! # Dependencies -/
 /-!
@@ -130,12 +184,16 @@ theorem usesTwin : True := Right.twin
         source = """/-! # Dependencies -/
 /-!
 @capture block
+@name Several declarations
 -/
 def dead : Nat := 0
 def live : Nat := 0
 def dead_tip : Nat := dead
 theorem anchor : live = 0 := rfl
 --myne:end
+/-- @name Other result -/
+theorem other : live = 0 := anchor
 """
         self.assertEqual(self.render(source, "--elaborated-deps"),
-                         (["live", "anchor"], {("live", "anchor")}))
+                         (["live", "anchor", "Other result"],
+                          {("live", "anchor"), ("live", "Other result"), ("anchor", "Other result")}))
