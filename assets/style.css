@@ -537,6 +537,9 @@ body[data-style=hutter] .lean-code { background: transparent; }
 ::highlight(myne-term) { text-decoration: underline dotted; }
 .lean-active { text-decoration: underline dotted; text-underline-offset: 0.16em; }
 .lean-hint:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+/* KaTeX's second table row reserves depth below the baseline. Its empty
+   cells can cover lower rows of a gathered display or a denominator. */
+.math .katex-html .vlist-t2 > .vlist-r + .vlist-r { pointer-events: none; }
 .lean-math-hint { cursor: help; }
 .lean-math-line {
     position: absolute;

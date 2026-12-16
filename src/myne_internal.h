@@ -117,7 +117,7 @@ typedef struct {
 
 typedef struct {
     char *name, *source, *slug, *doc_name, *doc_nl, *doc_formula, *resolved_name;
-    int kind, segment, page, file, graph_id;
+    int kind, segment, page, file, graph_id, main_declaration;
     size_t offset;
 } DependencyNode;
 
@@ -165,7 +165,7 @@ extern char *root, *format, *style, *tex_root, *page_heading, *bibcfg[64];
 extern int nbibcfg;
 extern int live, port, failed, root_index, tex_root_index;
 extern int dark_mode_toggle, page_heading_level, web_table_of_contents;
-extern int web_show_human_review;
+extern int web_show_human_review, web_graph_lean_labels;
 extern int web_reference_publication_venue, web_reference_editors;
 extern int web_reference_editors_only_without_authors;
 extern int web_reference_et_al_after;
@@ -188,6 +188,7 @@ void lean_hover_clear(void);
 void lean_hover_parse_line(char *line, int file);
 void lean_hover_sort(int file);
 size_t lean_hover_start(int file, size_t start);
+void lean_hover_apps(Buf *b, int file, size_t first, size_t end);
 typedef struct {
     const char *step_goals, *goal_ranges;
     size_t start, end, doc, value;

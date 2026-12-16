@@ -250,6 +250,12 @@ static void dependency_graph_html(const char *dir) {
                "value=layered>Layered</option><option value=sections>Section panels</option>"
                "<option value=section-layers>Layered sections</option><option value=3d>3D orbit</option>"
                "<option value=section-layers-3d>Layered sections (3D)</option></select>"
+               "</label><label class=graph-layout-label>Labels "
+               "<select data-graph-action=labels aria-label=\"Node labels\"><option value=name");
+    if (!web_graph_lean_labels) add(&html, " selected");
+    add(&html, ">@name</option><option value=lean");
+    if (web_graph_lean_labels) add(&html, " selected");
+    add(&html, ">Lean name</option></select>"
                "</label><button type=button "
                "data-graph-action=direction>Top to bottom</button>"
                "<span class=graph-orbit-controls hidden role=group aria-label=\"Orbit camera\">"
@@ -273,7 +279,12 @@ static void dependency_graph_html(const char *dir) {
     add(&html, "</g><g class=dependency-nodes>");
     for (int i = 0; i < ndependency_nodes; i++) {
         DependencyNode *node = &dependency_nodes[i];
-        int width = (int)strlen(node->name) * 9 + 36;
+        const char *title = node->main_declaration ? node->doc_name : NULL;
+        const char *label = title && !web_graph_lean_labels ? title : node->name;
+        /* Reserve room for both labels so switching preserves the reader's layout. */
+        size_t length = strlen(node->name);
+        if (title && strlen(title) > length) length = strlen(title);
+        int width = (int)length * 9 + 36;
         if (width < 150) width = 150;
         if (width > 320) width = 320;
         char id[24], dims[128];
@@ -283,7 +294,11 @@ static void dependency_graph_html(const char *dir) {
         ch(&html, '#');
         add(&html, id);
         add(&html, "\" aria-label=\"Open ");
-        escape(&html, node->doc_name ? node->doc_name : node->name);
+        escape(&html, label);
+        if (title) {
+            add(&html, "\" data-lean-name=\"");
+            escape(&html, node->name);
+        }
         add(&html, "\" data-section-id=\"");
         escape(&html, node->slug ? node->slug : "index.html");
         add(&html, "\" data-section=\"");
@@ -305,7 +320,7 @@ static void dependency_graph_html(const char *dir) {
         snprintf(dims, sizeof(dims), "%d\" y=\"-28\" width=\"%d\" height=\"56\" rx=\"8\"/>", -width / 2, width);
         add(&html, dims);
         add(&html, "<text class=dependency-name x=\"0\" y=\"-2\">");
-        escape(&html, node->name);
+        escape(&html, label);
         add(&html, "</text><text class=dependency-kind x=\"0\" y=\"17\">");
         add(&html, node->kind == LEAN_DEF ? "definition"
                     : node->kind == LEAN_LEMMA ? "lemma"

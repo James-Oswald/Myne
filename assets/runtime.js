@@ -348,6 +348,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       try{localStorage.setItem('myne-hide-lean',String(next))}catch(_){}
     });
   }
+  if(dependencyGraph)mathOptions.ignoredClasses=['dependency-scroll']; // SVG text cannot contain KaTeX HTML.
   if(window.renderMathInElement)renderMathInElement(document.body,mathOptions);
   if(hasHints&&window.renderMathInElement)mathHints=myneMathHovers(document);
   const referenceNotes=[...document.querySelectorAll('.reference-sidenote')];
@@ -408,14 +409,28 @@ document.addEventListener('DOMContentLoaded',()=>{
       element,index,width:Number(element.dataset.width),height:56,rank:0,order:0,x:0,y:0
     }));
     const labels=nodes.map(node=>node.element.querySelector('.dependency-name'));
-    const lengths=labels.map(label=>label.getComputedTextLength());
-    for(const node of nodes){
-      const label=labels[node.index];
-      if(lengths[node.index]>node.width-24){
-        label.setAttribute('textLength',node.width-24);
-        label.setAttribute('lengthAdjust','spacingAndGlyphs');
+    const labelSelect=toolbar.querySelector('[data-graph-action=labels]');
+    function updateLabels(){
+      for(const node of nodes){
+        const label=labels[node.index],link=node.element.parentElement;
+        const {leanName,docName}=link.dataset;
+        if(leanName)label.textContent=labelSelect.value==='lean'?leanName:docName;
+        label.removeAttribute('textLength');
+        label.removeAttribute('lengthAdjust');
+        link.setAttribute('aria-label',`Select ${label.textContent}. Double-click or ${shortcutLabel} to open its declaration. Press Escape to clear selection.`);
+      }
+      // Batch measurements after changing the text to avoid a reflow per node.
+      const lengths=labels.map(label=>label.getComputedTextLength());
+      for(const node of nodes){
+        const label=labels[node.index];
+        if(lengths[node.index]>node.width-24){
+          label.setAttribute('textLength',node.width-24);
+          label.setAttribute('lengthAdjust','spacingAndGlyphs');
+        }
       }
     }
+    updateLabels();
+    labelSelect.addEventListener('change',updateLabels);
     const edgeLayer=dependencyGraph.querySelector('.dependency-edges');
     const pairs=document.getElementById('dependency-pairs');
     const edges=edgeElements.map((element,index)=>({
@@ -495,7 +510,8 @@ document.addEventListener('DOMContentLoaded',()=>{
         const content=document.createElement('div');content.textContent=math&&!/[\\$]/.test(value)?`$$${value}$$`:value;
         section.append(content);tooltip.append(section);
       };
-      addField('@name',anchor.dataset.docName||active.element.querySelector('.dependency-name').textContent);
+      addField('@name',anchor.dataset.docName);
+      if(anchor.dataset.leanName!==anchor.dataset.docName)addField('Lean name',anchor.dataset.leanName);
       addField('@NL',anchor.dataset.docNl);
       addField('@formula',anchor.dataset.docFormula,true);
       if(!tooltip.childElementCount){tooltip.hidden=true;return;}
@@ -932,7 +948,6 @@ document.addEventListener('DOMContentLoaded',()=>{
     document.addEventListener('keydown',event=>{
       if(event.key==='Escape'){selectedAnchor=null;clearHover();}
     });
-    for(const node of nodes)node.element.parentElement.setAttribute('aria-label',`Select ${node.element.querySelector('.dependency-name').textContent}. Double-click or ${shortcutLabel} to open its declaration. Press Escape to clear selection.`);
   }
   if(document.body.dataset.live==='1'){
     let prior=null;

@@ -225,6 +225,8 @@ private def writeInfo (out : IO.FS.Handle) (env : Environment) (docs : IO.Ref Ho
     -- In ⟨a, b⟩ Lean gives the generated constructor identifier the entire
     -- application's range. Use that identifier only as a fallback.
     let kind := if binder then "binder"
+      else if ti.stx.isOfKind ``Lean.Parser.Term.app &&
+          (ti.stx.getHeadInfo matches .original ..) then "app"
       else if ti.stx.isIdent && ti.expr.consumeMData.isConst &&
           (ti.stx.getHeadInfo matches .synthetic ..) then "head"
       else "term"

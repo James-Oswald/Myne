@@ -27,6 +27,27 @@ class MyneTests(unittest.TestCase):
         subprocess.run(["node", str(REPO / "tests/math-hover.cjs")], check=True)
 
     @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
+    def test_derivability_pointer_targets(self) -> None:
+        browser = shutil.which("google-chrome") or shutil.which("chromium")
+        if not browser:
+            self.skipTest("Chrome or Chromium is required for browser hit testing")
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp)
+            result = run("-o", temp, "-f", "html", "--lean-hover", cwd=REPO / "examples/showcase")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            page = out / "html/section-002.html"
+            check = (REPO / "tests/derivability.js").read_text(encoding="utf-8")
+            html = page.read_text(encoding="utf-8")
+            page.write_text(html.replace("</body>", f"<script>{check}</script></body>"), encoding="utf-8")
+            rendered = subprocess.run([
+                browser, "--headless", "--no-first-run", "--disable-background-networking",
+                "--window-size=1440,960", f"--user-data-dir={out / 'profile'}",
+                "--dump-dom", page.as_uri(),
+            ], capture_output=True, text=True, timeout=30)
+            self.assertEqual(rendered.returncode, 0, rendered.stderr)
+            self.assertIn("derivability: ok", rendered.stdout[-500:])
+
+    @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
     def test_lean_analysis_progress_counts_only_analyzed_files(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)
@@ -54,12 +75,21 @@ class MyneTests(unittest.TestCase):
                 self.stack: list[tuple[str, int | None]] = []
                 self.hints: list[tuple[dict[str, str | None], str]] = []
                 self.steps: list[tuple[str, str]] = []
+                self.applications = []
+                self.values = {}
                 self.code = ""
 
             def handle_starttag(self, tag, attrs):
                 attrs = dict(attrs)
                 if tag == "code":
                     self.code = ""
+                    if "data-lean-apps" in attrs:
+                        file, *ranges = map(int, attrs["data-lean-apps"].split())
+                        for i in range(0, len(ranges), 3):
+                            start, end, value = ranges[i:i + 3]
+                            self.applications.append((start, end, f"lean-value-{file}-{value}"))
+                if tag == "template" and "id" in attrs:
+                    self.values[attrs["id"]] = attrs
                 if tag == "button" and attrs.get("class") == "lean-step":
                     self.steps.append((self.code.splitlines()[-1], attrs["data-lean-goals"]))
                 if tag != "span":
@@ -109,6 +139,9 @@ class MyneTests(unittest.TestCase):
                 f'def large (A : Formula) := A ⋏\n  atom "{large_atom}"\n'
                 "/-- The constructor and its application share a source range. -/\n"
                 "def paired (A B : Formula) : Formula × Formula := ⟨A ⋏ B, B ⋏ A⟩\n"
+                "/-- @formula $$R(f(x),y)$$ -/\n"
+                "def relation (R : Nat → Nat → Prop) (f : Nat → Nat) (x y : Nat) :=\n"
+                "  R (f x)\n    y\n"
                 '#eval IO.FS.withFile "passes.log" .append fun f => f.putStrLn "Main"\n'
             )
             (base / "Main.lean").write_bytes(source.replace("\n", "\r\n").encode("utf-8"))
@@ -117,6 +150,7 @@ class MyneTests(unittest.TestCase):
             self.assertEqual(default.returncode, 0, default.stderr)
             page = base / "out/html/index.html"
             self.assertNotIn("data-lean-type", page.read_text(encoding="utf-8"))
+            self.assertNotIn("data-lean-apps", page.read_text(encoding="utf-8"))
             self.assertNotIn("data-lean-expr", page.read_text(encoding="utf-8"))
             self.assertNotIn("data-lean-goals", page.read_text(encoding="utf-8"))
             default_tex = (base / "out/tex/Main.tex").read_bytes()
@@ -163,6 +197,16 @@ class MyneTests(unittest.TestCase):
             self.assertIn("⊢ True", goals[5])
             self.assertEqual(goals[6], "no goals")
             raw = (base / "Main.lean").read_bytes()
+            apps = {raw[start:end].decode(): document.values[value]
+                    for start, end, value in document.applications}
+            relation = apps["R (f x)\r\n    y"]
+            self.assertEqual(relation["data-lean-expr"], "R (f x) y")
+            self.assertEqual(relation["data-lean-type"], "Prop")
+            self.assertIn("data-lean-expr-hints", relation)
+            self.assertEqual(apps["f x"]["data-lean-type"], "Nat")
+            self.assertNotIn("id a", apps)
+            runtime = (page.parent / "runtime.js").read_text(encoding="utf-8")
+            self.assertTrue(runtime.startswith((REPO / "assets/math-hover.js").read_text(encoding="utf-8")))
             conjunctions = []
             for attrs, text in document.hints:
                 if text.strip() == "∧":

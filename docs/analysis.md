@@ -7,6 +7,14 @@ Arrows run from prerequisites to results. The graph covers documented
 declarations in the book. Myne repeatedly removes definitions with no
 dependents, retaining lemmas, theorems and corollaries. Cycles are grouped.
 
+By default, **Labels** shows each declaration’s `@name`, falling back to
+its Lean name. A [capture block](declarations.md#capture-blocks) with one
+named declaration uses the block’s title. If it contains several named
+declarations, each keeps its Lean name, even if only one survives pruning.
+
+Choose **Lean name** to see source names without moving the nodes. To start
+in that mode, set `dependencyGraphLabels = "lean"` under `[web]` in `myne.toml`.
+
 Hover over a node to see its direct dependencies, name, statement and
 formula. Click once to keep the selection. Press Escape or right-click to
 clear it. To open the declaration, **double-click** the node or use
@@ -120,13 +128,40 @@ formula such as `$A \to B \to A$`, the second arrow selects just `B → A`.
 When the matching Lean term has documentation or a definition link, you
 can inspect it or jump to it using the same mouse controls as in the code.
 
-Myne compares the visible math with expressions in the same declaration
-block. It recognizes common logical, set and arithmetic symbols, simple
-applications such as `f(x)`, and numeric subscripts such as `x_1` for `x₁`.
-In surrounding prose, a symbol can refer to a uniquely named declaration
-on that page. Unrecognized expressions can still have hoverable parts.
+Myne compares the visible math with Lean expressions in the same
+declaration block. Hover over the function name or operator to inspect
+the entire application, including its result type. Hover over an argument
+to inspect that argument alone. The order and grouping of arguments matter.
+
+| LaTeX | Lean | Hover over |
+| --- | --- | --- |
+| `R(a,b)` | `R a b` | `R` |
+| `R(f(a),b)` | `R (f a) b` | `R` or `f` |
+| `Arrow(a,b)` | `a -> b` | `Arrow` |
+| `a \to b` | `Arrow a b` | `→` |
+| `\Gamma \vdash A \land B` | `Derives Γ (A ⋏ B)` | `⊢` or `∧` |
+| `\forall A \in \Gamma, A \in \Delta` | `∀ {A}, A ∈ Γ → A ∈ Δ` | `∀` |
+| `\exists x \in S, P(x)` | `∃ x, x ∈ S ∧ P x` | `∃` |
+
+In **Contexts** (Definition 1.3), hover over `∀` to inspect the entire
+quantified statement. Each `∈` selects its own membership claim. Myne
+recognizes explicit and implicit Lean binders, including `(A : Formula)`,
+`{A}` and `⦃A : Formula⦄`. A bounded universal uses an implication in
+Lean, while a bounded existential uses a conjunction.
+
+In the [logic example](../examples/showcase/Chapters/Logic.lean),
+find **Implication** in **The truth lemma**. Hover over the conclusion's
+`D` to see `Propositional.Utils.Agrees Δ v (A ⟶ B)` of type `Prop`.
+Hover over the arrow inside the last argument to see
+`Propositional.Formula.impl A B` of type `Formula`.
+
+Myne recognizes common logical, set and arithmetic symbols and numeric
+subscripts such as `x_1` for `x₁`. It can infer a local abbreviation such
+as `D` when the arguments identify a single function. In surrounding prose,
+a symbol can refer to a uniquely named declaration on that page.
 Conflicting types, renamed variables and custom notation can prevent a
-match. These hints do not check that the prose and Lean statement agree.
+match. Individual arguments may still have hovers. These matches are
+reading aids and do not verify that the prose agrees with the Lean statement.
 
 ### Project defaults
 

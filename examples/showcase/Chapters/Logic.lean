@@ -368,7 +368,7 @@ theorem persists {m n : Nat} (le : m ≤ n) :
   induction le with
   | refl => exact h
   | step _ ih =>
-    rw [stage]
+    simp only [stage]
     split <;> exact .inr ih
 
 /--
@@ -387,7 +387,7 @@ theorem stageConsistent (h : Consistent Γ) (n : Nat) :
   induction n with
   | zero => exact h
   | succ n ih =>
-    rw [stage]
+    simp only [stage]
     split
     · assumption
     · exact chooseNegative ih (by assumption)

@@ -123,7 +123,7 @@ static void dependency_collect_code(const char *source, int segment) {
     while (isspace((unsigned char)*source)) source++;
     size_t n = strlen(source), current_start = 0;
     int current_node = -1;
-    int first_declaration = 1;
+    int first = ndependency_nodes;
     size_t cursor = 0, line, keyword;
     int kind;
     char *name;
@@ -145,9 +145,8 @@ static void dependency_collect_code(const char *source, int segment) {
         node->doc_name = segs[segment].doc_name ? xstrdup(segs[segment].doc_name) : NULL;
         node->doc_nl = segs[segment].doc_nl ? xstrdup(segs[segment].doc_nl) : NULL;
         node->doc_formula = segs[segment].doc_formula ? xstrdup(segs[segment].doc_formula) : NULL;
-        node->kind = first_declaration && segs[segment].declaration_kind != LEAN_CODE
+        node->kind = current_node == first && segs[segment].declaration_kind != LEAN_CODE
                          ? segs[segment].declaration_kind : kind;
-        first_declaration = 0;
         node->segment = segment;
         node->page = -1;
         node->offset = keyword;
@@ -155,6 +154,10 @@ static void dependency_collect_code(const char *source, int segment) {
     }
     if (current_node >= 0) {
         dependency_nodes[current_node].source = slice(source + current_start, n - current_start);
+        /* A doc comment names the following declaration. A capture title belongs
+           to a single node only when the block has one named declaration, before
+           pruning any unused definitions. */
+        dependency_nodes[first].main_declaration = !segs[segment].capture || first == current_node;
     }
 }
 

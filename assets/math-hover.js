@@ -12,28 +12,58 @@ function myneMathHovers(root){
   const declaration=/^(theorem|lemma|def|abbrev|inductive|instance|structure|class)$/;
   const precedence=new Map();
   for(const [level,ops] of [
-    [1,'↔'],[2,'⇒ ⟹'],[3,'⊢ ⊨ ⊭'],[4,'→'],[5,'∨'],[6,'∧'],
-    [7,'= ≠ < > ≤ ≥ ∈ ∉ ⊆ ⊂ ⊇ ⊃ ∣'],[8,'+ - ∪'],[9,'* / × ∩'],[10,'^']
+    [1,'↔'],[2,'⇒ ⟹'],[5,'⊢ ⊬ ⊨ ⊭'],[6,'▻'],[7,'→'],[8,'∨'],[9,'∧'],
+    [10,'= ≠ < > ≤ ≥ ∈ ∉ ⊆ ⊂ ⊇ ⊃ ∣'],[11,'+ - ∪'],[12,'* / × ∩'],[13,'^']
   ])for(const op of ops.split(' '))precedence.set(op,level);
-  const operator=s=>precedence.has(s)||s==='¬';
+  const operator=s=>precedence.has(s)||s==='¬'||/^\p{Sm}$/u.test(s);
   const atom=s=>/^(?:[\p{L}_][\p{L}\p{M}\p{N}_'.]*|\d+|[⊥⊤∅∞])$/u.test(s);
-  const key=(op,left,right)=>op+'('+left+','+right+')';
+  const quantifier=s=>s==='∀'||s==='∃';
+  const boundOp=s=>['∈','∉','<','≤','>','≥','⊆','⊂','≠'].includes(s);
+  // Normalize the head only at the declared arity. A variable called And
+  // or a partially applied operator is still an ordinary Lean term.
+  const binary=new Map();
+  for(const [op,words] of [
+    ['→','Arrow Implies Imp impl'],['↔','Iff'],['∧','And conj'],['∨','Or disj'],
+    ['⊢','Derives'],['⊨','Holds Models Entails'],['▻','extend'],
+    ['=','Eq'],['≠','Ne'],['+','add Add'],['-','sub Sub'],['*','mul Mul'],
+    ['/','div Div'],['^','pow Pow'],['≤','le'],['<','lt']
+  ])for(const word of words.split(' '))binary.set(word,op);
+  function head(name,arity){
+    const short=name.split('.').pop();
+    if(arity===2&&binary.has(short))return binary.get(short);
+    if(arity===1&&(short==='Not'||short==='neg'))return '¬';
+    return name;
+  }
+  const key=(name,args)=>head(name,args.length)+'('+args.join(',')+')';
+  // A bounded universal assumes its guard. A bounded existential asserts it.
+  function quantify(q,vars,body,guard){
+    if(guard)body=key(q==='∀'?'→':'∧',[guard,body]);
+    return vars.reduceRight((rest,v)=>key(q,[v,rest]),body);
+  }
 
-  // Multiple uses can share a type without denoting the same declaration.
-  // Only forward a link or doc when all occurrences agree on it.
-  function record(index,name,el){
-    const {leanType:type,leanDoc:doc,leanDef}=el.dataset;
-    const def=leanDef||(el.id?'#'+el.id:undefined);
-    if(!index.has(name)){index.set(name,{type,doc,def});return;}
-    const prev=index.get(name);
-    if(!prev)return;
-    if(prev.type!==type){index.set(name,null);return;}
-    if(prev.doc!==doc)prev.doc=undefined;
-    if(prev.def?.split('#').pop()!==def?.split('#').pop())prev.def=undefined;
+  // Only forward links, documentation and nested hovers on which all
+  // occurrences agree. An application's local definition lives on its head.
+  function record(index,name,el,source=el,shape=name){
+    const {leanType,leanTypeHints,leanExpr,leanExprHints,leanDoc,leanDef}=el.dataset;
+    const entry={leanType,leanTypeHints,leanExpr,leanExprHints,
+      leanDoc:leanDoc||source.dataset.leanDoc,
+      leanDef:leanDef||source.dataset.leanDef||(source.id?'#'+source.id:undefined)};
+    if(!index.has(name)){index.set(name,{shape,data:entry});return;}
+    const existing=index.get(name);
+    if(!existing)return;
+    if(existing.shape!==shape)existing.shape=name;
+    const prev=existing.data;
+    if(prev.leanType!==leanType){index.set(name,null);return;}
+    if(prev.leanDef?.split('#').pop()!==entry.leanDef?.split('#').pop())delete prev.leanDef;
+    for(const field of ['leanDoc','leanTypeHints','leanExpr','leanExprHints']){
+      if(prev[field]!==entry[field])delete prev[field];
+    }
+    if(!prev.leanExpr)delete prev.leanExprHints;
   }
 
   function leanIndex(code){
-    const index=new Map(), tokens=[];
+    const index=new Map(), tokens=[], starts=new Map(), close=new Map(), opens=[];
+    const calls=new Map(), relations=new Set(), connectives=new Set();
     let proof=false;
     for(const el of code.children){
       if(el.classList.contains('kw')){
@@ -42,50 +72,129 @@ function myneMathHovers(root){
       }
       if(proof||!el.dataset.leanRange||el.dataset.leanType.startsWith('Lean.TSyntax '))continue;
       const [start,end]=el.dataset.leanRange.split(' ').map(Number);
-      const s=symbol(el.textContent.trim());
+      const text=el.textContent.trim();
+      // Lean may put the opening binder delimiter in the quantifier span.
+      const q=/^(∀|∃|forall)\s*(?:\(|\{\{?|⦃)?$/u.exec(text);
+      const s=q?(q[1]==='∃'?'∃':'∀'):symbol(text);
+      if(s==='(')opens.push(tokens.length);
+      if(s===')'&&opens.length)close.set(opens.pop(),tokens.length);
+      if(atom(s)){
+        record(index,s,el);
+        starts.set(start,tokens.length);
+      }
       tokens.push({s,start,end,el});
-      if(atom(s))record(index,s,el);
     }
 
-    // Recover the grouping *Lean* chose, including user-defined precedences.
-    // The operator's range contains the ranges of both of its operands.
-    const roots=new Map();
-    for(let i=0;i<tokens.length;i++){
-      const {s,start,end}=tokens[i];
-      if(!operator(s))continue;
+    // The operator's Lean range covers both operands. Prefix applications
+    // have no visible operator span, so use the ranges emitted with the code.
+    const roots=new Map(), shapes=new Map();
+    function addRoot(i,end,app){
+      const start=tokens[i].start;
       const inside=t=>t && start<=t.start && t.end<=end;
       let l=i,r=i;
-      while(inside(tokens[l-1]))l--;
+      while(!app&&inside(tokens[l-1]))l--;
       while(inside(tokens[r+1]))r++;
-      if(r>i && (l<i || s==='¬'))roots.set(l+':'+r,{i,l,r});
+      // In Lean's own “∀ x ∈ S, ...” the ∈ shares the quantifier's range.
+      if(l<i&&quantifier(tokens[l].s))return;
+      if(r>i && (app?tokens[r].end===end:l<i||tokens[i].s==='¬'||quantifier(tokens[i].s))){
+        roots.set(l+':'+r,{i,l,r,app});
+      }
     }
-    const shapes=new Map();
+    for(const [i,t] of tokens.entries())if(operator(t.s))addRoot(i,t.end);
+    if(code.dataset?.leanApps){
+      const [file,...apps]=code.dataset.leanApps.split(' ').map(Number);
+      for(let j=0;j<apps.length;j+=3){
+        const i=starts.get(apps[j]);
+        if(i===undefined)continue;
+        const app=root.getElementById('lean-value-'+file+'-'+apps[j+2]);
+        if(app)addRoot(i,apps[j+1],app);
+      }
+    }
+    function leanQuantifier(i,r,depth){
+      const {s,start,end,el}=tokens[i];
+      // The comma (possibly “},” or “),”) belongs to this exact range.
+      // Use binder anchors to skip type annotations and their punctuation.
+      const vars=[];
+      let sep=i+1;
+      for(;sep<r;sep++){
+        const t=tokens[sep];
+        if(t.start===start&&t.end===end&&t.s.endsWith(','))break;
+        if((sep===i+1||t.el.id)&&atom(t.s))vars.push(t.s);
+      }
+      if(!vars.length||sep===r)return null;
+      let guard;
+      if(i+2<sep&&boundOp(tokens[i+2].s)){
+        const domain=shape(i+3,sep-1,depth+1);
+        if(!domain||vars.length!==1)return null;
+        guard=key(tokens[i+2].s,[vars[0],domain]);
+      }
+      const body=shape(sep+1,r,depth+1);
+      if(!body)return null;
+      const result=quantify(s,vars,body,guard);
+      record(index,result,el);
+      // A capture block can reuse the same names in unrelated declarations.
+      // Once the whole quantifier matches, its range disambiguates those uses.
+      const entry=index.get(result);
+      if(entry){
+        if(!entry.locals)entry.locals=new Map();
+        for(let j=i+1;j<=r;j++){
+          const t=tokens[j];
+          if(atom(t.s))record(entry.locals,t.s,t.el);
+        }
+      }
+      return result;
+    }
     function shape(l,r,depth=0){
       if(l>r||depth>128)return null;
       if(l===r)return atom(tokens[l].s)?tokens[l].s:null;
       const id=l+':'+r;
       if(shapes.has(id))return shapes.get(id);
-      const i=roots.get(id)?.i;
+      const term=roots.get(id);
       let result=null;
-      if(i!==undefined){
-        const {s,el}=tokens[i];
-        const left=s==='¬'?'':shape(l,i-1,depth+1), right=shape(i+1,r,depth+1);
-        if(left!==null&&right!==null){
-          result=key(s,left,right);
-          record(index,result,el);
+      if(term&&quantifier(tokens[term.i].s)){
+        result=leanQuantifier(term.i,r,depth);
+      }else if(term){
+        const {i,app}=term, {s,el}=tokens[i];
+        const args=[];
+        if(app){
+          for(let j=l+1;j<=r;){
+            const end=close.get(j)??j;
+            if(end>r)return null;
+            args.push(shape(j,end,depth+1));
+            j=end+1;
+          }
+        }else{
+          if(s!=='¬')args.push(shape(l,i-1,depth+1));
+          args.push(shape(i+1,r,depth+1));
         }
-      }else if(tokens[l].s==='('&&tokens[r].s===')'){
+        if(args.every(Boolean)){
+          result=key(s,args);
+          record(index,result,app||el,el);
+          if(args.length===2)relations.add(s);
+          if((s==='∧'||s==='∨')&&args.some(arg=>/^[⊨⊢⊭⊬]\(/u.test(arg)))connectives.add(s);
+          if(app&&head(s,args.length)===s){
+            const operands=args.join(',');
+            if(!calls.has(operands))calls.set(operands,s);
+            else if(calls.get(operands)!==s)calls.set(operands,null);
+          }
+          // Lean expands the outer notation in the expression field.
+          // Expose the actual constructor name as well as its symbol.
+          const [fn,arg]=(app||el).dataset.leanExpr?.split(/\s+/,2)??[];
+          if(fn&&atom(fn)&&arg&&!operator(arg)){
+            for(const name of new Set([fn,fn.split('.').pop()])){
+              const alias=key(name,args);
+              if(alias!==result)record(index,alias,app||el,el,result);
+            }
+          }
+        }
+      }else if(close.get(l)===r){
         result=shape(l+1,r-1,depth+1);
-      }else if(atom(tokens[l].s)&&(l+1===r||tokens[l+1].s==='(')){
-        // A simple Lean application f x is conventionally written f(x).
-        const arg=shape(l+1,r,depth+1);
-        if(arg)result=key('@',tokens[l].s,arg);
       }
       shapes.set(id,result);
       return result;
     }
     for(const {l,r} of roots.values())shape(l,r);
-    return index;
+    return {index,calls,relations,connectives};
   }
 
   // Read one visual run at a time. In particular a fraction's numerator
@@ -98,8 +207,14 @@ function myneMathHovers(root){
       if(el.closest('.msupsub'))continue;
       const container=el.closest('.vlist > span');
       if(container!==row){tokens.push({s:''});row=container;}
-      if(el.closest('.text,.vbox')){tokens.push({s:''});continue;}
       let text=el.textContent.trim();
+      // KaTeX draws \not\models as a slash overlay and a separate ⊨.
+      if(text==='\ue020'&&el.closest('.vbox')){tokens.push({s:'',slash:true});continue;}
+      if(text==='⊨'&&tokens.at(-1)?.slash){
+        tokens.pop();
+        text='⊭';
+      }
+      if(el.closest('.text,.vbox')){tokens.push({s:''});continue;}
       const script=el.nextElementSibling;
       if(script?.classList.contains('msupsub')){
         const parts=script.querySelectorAll('.vlist > span > .sizing');
@@ -123,6 +238,21 @@ function myneMathHovers(root){
         for(let offset=0;offset<text.length;offset++)tokens.push({s:text[offset],el,offset});
       }else tokens.push({s:symbol(text),el,level:precedence.get(text)});
     }
+    // KaTeX can split a single unstyled name like Arrow into A, rro, w.
+    // Join adjacent glyphs only in the function position of a call.
+    for(let i=1;i<tokens.length;i++){
+      if(tokens[i].s!=='(')continue;
+      let j=i-1;
+      while(j>0&&tokens[j].el?.classList.contains('mathnormal')&&
+            tokens[j-1].el?.classList.contains('mathnormal')&&
+            tokens[j].el.previousElementSibling===tokens[j-1].el)j--;
+      if(j<i-1){
+        const pieces=tokens.splice(j,i-j);
+        tokens.splice(j,0,{s:pieces.map(t=>t.s).join(''),el:pieces[0].el,
+                           parts:pieces.map(t=>t.el)});
+        i=j+1;
+      }
+    }
     return tokens;
   }
 
@@ -135,21 +265,27 @@ function myneMathHovers(root){
     if(names.has(name))names.set(name,null);
     else record(names,name,el);
   }
-  function match(tokens,index){
-    function bind(i,shape,l=i,r=i){
-      const entry=index.has(shape)?index.get(shape):names.get(shape);
+  function match(tokens,{index,calls,relations,connectives}){
+    function bind(i,shape,l=i,r=i,scope=index){
+      const entry=scope.has(shape)?scope.get(shape):names.get(shape);
       if(!entry||tokens[i].implicit)return;
-      const el=tokens[i].el;
-      el.classList.add('lean-math-hint');
-      el.dataset.leanType=entry.type;
-      if(entry.doc)el.dataset.leanDoc=entry.doc;
-      if(entry.def)el.dataset.leanDef=entry.def;
-      ranges.set(el,{tokens,l,r});
+      for(const el of tokens[i].parts||[tokens[i].el]){
+        el.classList.add('lean-math-hint');
+        for(const [name,value] of Object.entries(entry.data))if(value)el.dataset[name]=value;
+        ranges.set(el,{tokens,l,r});
+      }
+      if(entry.locals){
+        for(let j=l+1;j<=r;j++){
+          const {s,el}=tokens[j], prior=ranges.get(el);
+          if(entry.locals.has(s)&&(!prior||prior.l===prior.r))bind(j,s,j,j,entry.locals);
+        }
+      }
+      return entry.shape;
     }
     // Parse only the notation we recognize. Match each subtree independently,
     // so an unsupported connective doesn't discard its well-typed operands.
     let pos=0;
-    function expression(min,depth=0){
+    function expression(min,depth=0,inCall=false){
       if(depth>128)return null;
       const l=pos, token=tokens[pos++];
       if(!token)return null;
@@ -158,27 +294,77 @@ function myneMathHovers(root){
         result=expression(0,depth+1);
         if(tokens[pos]?.s!==')')return null;
         pos++;
+      }else if(quantifier(token.s)){
+        const vars=[];
+        while(atom(tokens[pos]?.s||'')){
+          vars.push(tokens[pos].s);
+          bind(pos,tokens[pos].s);
+          pos++;
+          if(!inCall&&tokens[pos]?.s===','&&tokens[pos+2]?.s===',')pos++;
+        }
+        if(!vars.length)return null;
+        let guard;
+        if(vars.length===1&&boundOp(tokens[pos]?.s)){
+          const op=pos++;
+          const domain=expression(precedence.get(tokens[op].s)+1,depth+1,true);
+          if(!domain)return null;
+          guard=key(tokens[op].s,[vars[0],domain]);
+          bind(op,guard,l+1,pos-1);
+        }
+        if(tokens[pos]?.s!==',')return null;
+        pos++;
+        const body=expression(0,depth+1,inCall);
+        if(!body)return null;
+        result=quantify(token.s,vars,body,guard);
+        bind(l,result,l,pos-1);
       }else if(token.s==='¬'){
-        const arg=expression(7,depth+1);
+        const arg=expression(precedence.get('='),depth+1,inCall);
         if(!arg)return null;
-        result=key('¬','',arg);
+        result=key('¬',[arg]);
         bind(l,result,l,pos-1);
       }else if(atom(token.s)){
         result=token.s;
-        bind(l,result);
         if(tokens[pos]?.s==='('){
-          const arg=expression(11,depth+1);
-          if(!arg)return null;
-          result=key('@',result,arg);
-        }
+          const args=[];
+          do {
+            pos++;
+            const arg=expression(0,depth+1,true);
+            if(!arg)return null;
+            args.push(arg);
+          }while(tokens[pos]?.s===',');
+          if(tokens[pos]?.s!==')')return null;
+          pos++;
+          // Accept a local abbreviation only when all the ordered arguments
+          // identify one call and the short name has no meaning of its own.
+          const fn=calls?.get(args.join(','));
+          if(fn&&head(result,args.length)===result&&!index.has(result)&&!names.has(result)&&
+             fn.length>result.length&&(fn.toLowerCase().startsWith(result.toLowerCase())||
+               (args.length>1&&result.length===1)))result=fn;
+          result=key(result,args);
+          // Carry Lean's grouping into the enclosing expression even when
+          // the displayed call used an alias for an infix operator.
+          const matched=bind(l,result,l,pos-1);
+          if(matched)result=matched;
+          else bind(l,token.s);
+        }else bind(l,result);
       }else return null;
       while(result && pos<tokens.length){
-        const {s,level=precedence.get(s)}=tokens[pos];
+        const token=tokens[pos];
+        const comma=token.s===','&&!inCall;
+        const s=comma?'▻':token.s;
+        // In "v ⊨ A ∧ Γ ⊢ A" conjunction joins two judgments. In
+        // "Γ ⊢ A ∧ B" it is part of the object-language formula.
+        let level=token.level??precedence.get(s);
+        if(connectives?.has(s))level=s==='∧'?4:3;
+        if(!level&&relations?.has(s)&&tokens[pos+1]?.s!=='(')level=precedence.get('=');
         if(!level||level<min)break;
         const op=pos++;
-        const right=expression(level+('→↔∧∨^'.includes(s)?0:1),depth+1);
+        const right=expression(level+('→↔∧∨^'.includes(s)?0:1),depth+1,inCall);
+        // A comma can also punctuate two independent premises. Only use
+        // context extension if Lean contains this exact pair of operands.
+        if(comma&&(!right||!index.has(key(s,[result,right])))){pos=op;break;}
         if(!right)return null;
-        result=key(s,result,right);
+        result=key(s,[result,right]);
         bind(op,result,l,pos-1);
       }
       return result;
@@ -190,7 +376,7 @@ function myneMathHovers(root){
     const block=formula.closest('.lean-block');
     const code=block?.querySelector('.lean-code > code');
     if(code&&!scopes.has(code))scopes.set(code,leanIndex(code));
-    match(mathTokens(formula),scopes.get(code)||names);
+    match(mathTokens(formula),scopes.get(code)||{index:names});
   }
   return ranges;
 }
