@@ -571,7 +571,11 @@ private def analyze (saved : IO.Ref (Option SavedFile)) (watch parallel : Bool)
   let inputCtx := Parser.mkInputContext input original
   let opts := Elab.inServer.set (Elab.async.set {} false) (mode != "deps")
   let (header, parserState, messages) ← Parser.parseHeader inputCtx
-  let mainModule ← moduleNameOfFileName original none
+  -- Use Lake's source roots so the module name matches imported references.
+  -- Standalone files and book roots may live outside every library.
+  let srcPath ← getSrcSearchPath
+  let mainModule ← (← searchModuleNameOfFileName original srcPath).getDM
+    (moduleNameOfFileName original none)
   let (env, messages) ← loadHeader header opts messages inputCtx mainModule cacheInputs last
   if messages.hasErrors then
     for message in messages.toList do
@@ -592,7 +596,6 @@ private def analyze (saved : IO.Ref (Option SavedFile)) (watch parallel : Bool)
   let out ← IO.FS.Handle.mk (dir / "records") .write
   if cacheInputs then
     let cwd ← IO.currentDir
-    let srcPath ← getSrcSearchPath
     out.putStrLn s!"MYNE_INPUT\t{← IO.appPath}"
     -- Lean resolves modules with the same root name from the same search path
     -- entry. Classify each pinned namespace once, even for a large import closure.

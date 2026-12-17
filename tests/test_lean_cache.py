@@ -236,6 +236,39 @@ class LeanCacheTests(unittest.TestCase):
             self.analysis()
             self.assertIn('href="https://example.org/other/', (html / "section-001.html").read_text())
 
+    def test_imported_class_links_use_lake_source_root(self):
+        (self.root / "lakefile.toml").write_text(
+            'name = "Fixture"\n[[lean_lib]]\nname = "Shared"\nsrcDir = "src"\n'
+        )
+        classes = self.root / "src/Shared/Classes.lean"
+        classes.parent.mkdir(parents=True)
+        classes.write_text(
+            "/-- Programs. -/\nclass TM.ProgrammingSystem (M : Type) where\n  code : M\n"
+            "namespace TM\n/-- Universal machines. -/\n"
+            "class Universal (M : Type) [ProgrammingSystem M] : Prop where\n  complete : True\n"
+            "end TM\n"
+        )
+        subprocess.run(["lake", "build", "Shared.Classes"], cwd=self.root, check=True, capture_output=True)
+        (self.root / "A.lean").write_text(
+            "import Shared.Classes\nnamespace TM\n/-- Complexity. -/\n"
+            "def complexity (M : Type) [ProgrammingSystem M] [Universal M] := 0\nend TM\n"
+        )
+        (self.root / "doc.tex").write_text(
+            "\\section{Classes}\n\\input{src/Shared/Classes.lean}\n\\section{Uses}\n\\input{A.lean}\n"
+        )
+        html = self.root / "out/html"
+        self.analysis()
+        for flags in [(), ("--no-cache",)]:
+            log = self.analysis(*flags)
+            if not flags:
+                self.assertIn("reused Lean analysis for 2/2 files", log)
+            source = (html / "section-001.html").read_text()
+            uses = (html / "section-002.html").read_text()
+            for name in ("ProgrammingSystem", "Universal"):
+                link = re.search(r'data-lean-def="section-001.html#([^"]+)"[^>]*>' + name + '</span>', uses)
+                self.assertIsNotNone(link, name)
+                self.assertRegex(source, r'id="' + link[1] + r'"[^>]*>(?:TM\.)?' + name + '</span>')
+
     def test_import_rebuild_invalidates_only_its_consumer(self):
         self.source("A", imports="import Shared\n", value="sharedValue")
         def build_shared(value):
