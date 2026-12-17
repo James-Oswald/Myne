@@ -244,6 +244,11 @@ static void restore_line_endings(HoverFile *entries, const char *source) {
     free(removed);
 }
 
+static size_t canonical_doc(const HoverFile *entries, size_t id) {
+    while (entries->docs[id - 1].alias) id = entries->docs[id - 1].alias;
+    return id;
+}
+
 void lean_hover_sort(int file) {
     HoverFile *entries = &hover_files[file];
     if (!entries->len) return;
@@ -257,8 +262,15 @@ void lean_hover_sort(int file) {
             /* Keep the innermost expression and type together, even when
              * only the outer node names a constant. */
             if (a->binder && b->binder && a->doc && b->doc && a->doc != b->doc) {
-                /* Lean may introduce the same parameter again in the body. */
-                entries->docs[b->doc - 1].alias = a->doc;
+                /* Lean reports a field as both a local binder and a named
+                 * projection. Only the projection has docs and a source line.
+                 * For repeated local parameters keep the first binder. */
+                size_t first = canonical_doc(entries, a->doc);
+                size_t next = canonical_doc(entries, b->doc);
+                if (!entries->docs[first - 1].name && entries->docs[next - 1].name)
+                    entries->docs[first - 1].alias = next;
+                else if (first != next)
+                    entries->docs[next - 1].alias = first;
             } else if (!a->doc || (b->binder && !a->binder)) {
                 a->doc = b->doc;
                 a->binder = b->binder;
@@ -360,8 +372,8 @@ static int capture_for(const HoverDoc *doc) {
 }
 
 static void lean_hover_doc_ref(Buf *b, int file, size_t id, int binder) {
+    id = canonical_doc(&hover_files[file], id);
     HoverDoc *doc = &hover_files[file].docs[id - 1];
-    if (doc->alias) doc = &hover_files[file].docs[doc->alias - 1];
     if (binder && !doc->destination) {
         char anchor[64];
         snprintf(anchor, sizeof(anchor), "lean-def-%d-%zu", file, id);

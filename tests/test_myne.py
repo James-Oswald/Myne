@@ -500,6 +500,38 @@ class MyneTests(unittest.TestCase):
             self.assertEqual(len(targets), 3)
             self.assertNotRegex(uses, r'data-lean-def="[^"]+"[^>]*>outside</span>')
 
+    @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
+    def test_structure_field_hover_docs(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base / "Main.lean").write_text(
+                "/-!\n@capture block\n@name Machines\n@nl Shared description.\n-/\n"
+                "structure TM' where\n"
+                "  /-- The finite type of states -/\n  Q : Type\n"
+                "  /-- The finite type of tape symbols -/\n  Γ : Type\n"
+                "  q₀ : Q\n--myne:end\n"
+                "/-- Reset the machine. -/\n"
+                "def reset (M : TM') (q : M.Q) (a : M.Γ) : M.Q := M.q₀\n"
+            )
+            result = run("-H", "-i", "Main.lean", cwd=base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            html = (base / "out/html/index.html").read_text()
+            docs = dict(re.findall(r'<template id="([^"]+)">(.*?)</template>', html, re.S))
+            for field, comment in (("Q", "The finite type of states"),
+                                   ("Γ", "The finite type of tape symbols"),
+                                   ("q₀", "Shared description.")):
+                # The field binder, local uses in later fields and projections
+                # outside the structure must share one doc and one destination.
+                hits = [dict(re.findall(r'([\w-]+)="([^"]*)"', attrs))
+                        for attrs in re.findall(r'<span class=lean-hint ([^>]*)>'
+                                                + field + r'</span>', html)]
+                self.assertEqual(hits[-1]["data-lean-expr"], "TM'." + field)
+                doc = hits[-1].get("data-lean-doc")
+                self.assertIn(comment, docs.get(doc, ""), field)
+                self.assertTrue(all(hit.get("data-lean-doc") == doc for hit in hits))
+                for hit in hits[1:]:
+                    self.assertEqual(hit["data-lean-def"], "index.html#" + hits[0]["id"])
+
     @unittest.skipUnless(shutil.which("node"), "Node.js is required")
     def test_expression_tooltip_and_definition_shortcuts(self) -> None:
         script = r"""

@@ -104,7 +104,9 @@ The tooltip shows the declaration's own doc comment when available,
 including comments from imported modules. Myne renders the title, statement,
 math and proof of an [annotated comment](declarations.md). Members of a
 [capture block](declarations.md#capture-blocks) inherit the block description
-unless they have their own `/-- ... -/` comment.
+unless they have their own `/-- ... -/` comment. This also applies to structure
+fields. A comment above `Q : Type` appears when you hover over `Q` in the
+structure or in a projection such as `M.Q`.
 
 The tooltip renders Markdown links to HTTP and HTTPS addresses in Lean
 and Mathlib comments. Hover over `Nat` to follow the **GMP** link. Myne also
