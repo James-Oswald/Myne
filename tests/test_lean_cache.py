@@ -1,4 +1,5 @@
 """Real Lake/Lean integration checks for worker reuse and cache invalidation."""
+from contextlib import contextmanager
 from pathlib import Path
 import os
 import re
@@ -52,6 +53,110 @@ class LeanCacheTests(unittest.TestCase):
         self.assertCountEqual([name for name, _ in self.passes()], ["A", "B"] * 3)
         self.assertEqual({p: p.stat().st_mtime_ns for p in cache.iterdir()}, entries)
         self.assertIn("reused Lean analysis for 2/2 files", self.analysis())
+
+    @contextmanager
+    def watch_file(self, source, *flags):
+        (self.root / "doc.tex").write_text("\\input{A.lean}\n")
+        path = self.root / "A.lean"
+        path.write_bytes(source.encode())
+        log = self.root / "analysis.log"
+        with log.open("w") as stderr:
+            proc = subprocess.Popen([str(MYNE), "-w", "-a", *flags], cwd=self.root,
+                                    stdout=subprocess.DEVNULL, stderr=stderr)
+            offset = 0
+
+            def rebuild(text=None, expect_error=False):
+                nonlocal offset
+                if text is not None:
+                    path.write_bytes(text.encode())
+                deadline = time.monotonic() + 40
+                while True:
+                    output = log.read_text()
+                    batch = output[offset:]
+                    if "myne: built " in batch or "build failed" in batch:
+                        self.assertEqual("build failed" in batch, expect_error, batch)
+                        offset = len(output)
+                        return batch
+                    self.assertIsNone(proc.poll(), output)
+                    self.assertLess(time.monotonic(), deadline, output)
+                    time.sleep(0.05)
+
+            try:
+                yield rebuild
+            finally:
+                proc.terminate()
+                proc.wait(timeout=5)
+
+    def test_watch_reuses_later_hovers_without_stale_offsets_or_ids(self):
+        source = (
+            "/-- First. -/\ntheorem first (α : Prop) (h : α) : α := by\n  exact h\n"
+            "/-- Use first. -/\ntheorem second (α : Prop) (h : α) : α ∧ α := by\n"
+            "  constructor\n  · exact first α h\n  · exact h\n"
+            "/-- Use second. -/\ntheorem third (h : True) : True := (second True h).left\n"
+        ).replace("\n", "\r\n")
+        out = self.root / "out/html"
+
+        def pages(folder):
+            return {p.name: p.read_bytes() for p in folder.glob("*.html")}
+
+        with self.watch_file(source) as rebuild:
+            first = rebuild()
+            self.assertNotIn("reused", first)
+            self.assertIn("data-lean-goal-hints", (out / "index.html").read_text())
+            original = pages(out)
+            # The first command changed. Only later declarations can hit.
+            edited = source.replace("  exact h", "  skip\r\n  exact h", 1)
+            after = rebuild(edited)
+            self.assertRegex(after, r"reused [1-9]\d* Lean hover targets")
+            self.assertNotEqual(pages(out), original)
+            self.analysis("-j", "1", "-n", "-o", str(self.root / "out/clean"))
+            self.assertEqual(pages(out), pages(self.root / "out/clean/html"))
+            self.assertIn("reused", rebuild(source))
+            self.assertEqual(pages(out), original)
+            rebuild(source.replace("exact h", "exact missing", 1), expect_error=True)
+            self.assertEqual(pages(out), original)
+            rebuild(edited)
+            self.assertEqual(pages(out), pages(self.root / "out/clean/html"))
+
+    def test_watch_snapshots_respect_context_and_no_cache(self):
+        source = (
+            '#eval IO.FS.withFile "marker.log" .append fun h => h.putStrLn "ran"\n'
+            '/-- Variable type. -/\ndef baseValue := 1\n'
+            '/-- Use the definition. -/\ndef dependent := baseValue\n'
+            '/-- Last. -/\ntheorem last : True := by trivial\n'
+        )
+        marker = self.root / "marker.log"
+        edited = source.replace("by trivial", "by exact True.intro")
+        with self.watch_file(source) as rebuild:
+            rebuild()
+            self.assertIn("reused", rebuild(edited))
+            self.assertEqual(marker.read_text().splitlines(), ["ran"])
+            rebuild(edited.replace("baseValue := 1", "baseValue := true"))
+            html = (self.root / "out/html/index.html").read_bytes()
+            self.assertIn(b'data-lean-type="Bool"', html)
+            self.analysis("-j", "1", "-n", "-o", str(self.root / "out/clean"))
+            self.assertEqual(html, (self.root / "out/clean/html/index.html").read_bytes())
+        marker.unlink()
+        with self.watch_file(source, "-n") as rebuild:
+            self.assertNotIn("reused", rebuild())
+            self.assertNotIn("reused", rebuild(edited))
+            self.assertEqual(marker.read_text().splitlines(), ["ran", "ran"])
+
+    def test_crlf_import_edit_invalidates_snapshots(self):
+        # Lean's parser offsets refer to the LF-normalized file. Slicing the
+        # original bytes would miss the changed part of these import names.
+        source = "-- header\r\n" * 24 + (
+            "import Init.Data.Nat.Basic\r\n"
+            '#eval IO.FS.withFile "marker.log" .append fun h => h.putStrLn "ran"\r\n'
+            "/-- A. -/\ndef a := 1\r\n"
+            "/-- B. -/\ndef b := a\r\n"
+            "/-- C. -/\ndef c := b\r\n"
+        )
+        with self.watch_file(source, "-j", "1") as rebuild:
+            rebuild()
+            changed = rebuild(source.replace("Nat.Basic", "Int.Basic"))
+            self.assertNotIn("reused", changed)
+            self.assertEqual((self.root / "marker.log").read_text().splitlines(), ["ran", "ran"])
 
     def test_watch_keeps_primary_worker_and_skips_unchanged_files(self):
         # Count Lake launches independently of the checked-source side effects.

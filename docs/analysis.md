@@ -203,9 +203,21 @@ Myne caches each file’s analysis under `<outputDir>/.myne-analysis/`, outside
 the published HTML and TeX. A new invocation can reuse those results. If all
 files are cached, Myne starts neither Lake nor Lean. A single miss uses one
 Lean worker (`lake env lean` in a Lake workspace). When several files need
-analysis, two workers can check them concurrently. Myne assembles the results
-in document order. In watch and serve mode, one worker stays available for
-later edits. The second exits after the batch.
+analysis, two workers can check them concurrently. With one uncached file,
+the worker can generate hovers for two commands concurrently. Use
+`-j 1` to serialize both files and hovers. Myne writes the results in
+document order.
+
+In watch and serve mode the primary worker keeps Lean snapshots for the
+last file it analyzed. When you edit that file, Lean can reuse commands
+before the edit. After a change inside a single theorem proof, Myne also
+checks later declarations for matching expressions, local contexts and
+proof states. It can reuse their tooltips while updating source locations
+and links. Dependency edges still come from the current Lean environment.
+
+The first edit after a restart, a file switch or a change to imports can
+require a full pass. A build served entirely from disk does not warm the
+worker. `--no-cache` disables both disk caching and snapshot reuse.
 
 Myne keys installed Lean libraries to the toolchain and Git dependencies in
 Lake’s standard build layout to the revisions in `lake-manifest.json`. It
@@ -225,9 +237,9 @@ During analysis, Myne reports cache hits and counts only files that still
 need Lean. After the first file finishes, it estimates the time left from
 the average time per completed file.
 
-With Lean code hovers enabled, each active worker
-shows a **Lean hovers** bar after elaboration. It counts source terms and
-proof steps as Myne prepares their tooltips. Some terms have many nested
+With Lean code hovers enabled, Myne reports how many targets it reused
+and shows a **Lean hovers** bar for the remaining source terms and proof
+steps after elaboration. Some terms have many nested
 types and expressions, so the bar can move unevenly. A one-file build
 stays at `0/1 files` while this bar advances. Use `-d` (`--elaborated-deps`)
 alone for Lean dependencies without generating hover data.
