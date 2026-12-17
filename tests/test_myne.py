@@ -1,6 +1,7 @@
 """End-to-end checks for Myne's examples and mixed-source behavior."""
 from __future__ import annotations
 
+from html import unescape
 from html.parser import HTMLParser
 import http.client
 import os
@@ -25,6 +26,38 @@ class MyneTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node.js is required")
     def test_math_hovers_follow_lean_expression_ranges(self) -> None:
         subprocess.run(["node", str(REPO / "tests/math-hover.cjs")], check=True)
+
+    def test_lean_keyword_highlighting(self) -> None:
+        source = """private abbrev Count := Nat
+noncomputable opaque value : Count
+class Box (α : Type) where
+  get : α
+def keep : Count → Count := λx => x
+theorem same : ∀x : Count, keep x = x := by
+  intro x
+  exact rfl
+#check keep
+def abbrev' := "abbrev" -- private abbrev
+def «abbrev by» := r#"abbrev"#
+/- abbrev /- by -/ class -/
+def Example.abbrev := 3
+example (abbreviation abbrev₁ αabbrev abbrev? abbrev! : Count) : Count :=
+  abbreviation + abbrev₁ + αabbrev + abbrev? + abbrev! + Example.abbrev"""
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base / "main.lean").write_text(f"/-! @name Keywords -/\n{source}\n--myne:end\n")
+            result = run("-i", "main.lean", "-f", "html", cwd=base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            page = (base / "out/html/index.html").read_text()
+            code = page.split('<pre class="lean-code"><code>')[1].split("</code>")[0]
+            self.assertEqual(unescape(re.sub(r"<[^>]*>", "", code)).strip(), source)
+            self.assertEqual(re.findall(r"<span class=kw>([^<]+)</span>", code), [
+                "private", "abbrev", "noncomputable", "opaque", "class", "Type", "where",
+                "def", "λ", "theorem", "∀", "by", "intro", "exact", "rfl", "#check",
+                "def", "def", "def", "example",
+            ])
+            self.assertIn('<span class=str>&quot;abbrev&quot;</span>', code)
+            self.assertIn('<span class=comment>-- private abbrev</span>', code)
 
     def test_formula_hover_setting_does_not_request_lean_analysis(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

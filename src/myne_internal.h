@@ -235,12 +235,13 @@ int bibliography_at(const char *s, size_t n, size_t i, size_t *end, char **arg);
 int lean_doc_at(const char *s, size_t n, size_t i);
 size_t lean_doc_close(const char *s, size_t n, size_t i);
 size_t lean_skip_non_doc(const char *s, size_t n, size_t i);
+int lean_modifier(const char *s, size_t n);
+int lean_declaration_kind(const char *s, size_t n);
 void lean_find_captures(File *f);
 const LeanCapture *lean_capture_at(const File *f, size_t header);
 int document_text_next(const File *f, size_t n, size_t *cursor, size_t *start, size_t *end);
 int include_at(const char *s, size_t n, size_t i, size_t *end, char **arg);
 char *join(const char *a, const char *b);
-int keyword(const char *s, size_t n);
 void load_bibliographies(int file_limit);
 void missing_bibliography(const char *source, const char *contents, size_t offset,
                           const char *ref, const char *path);

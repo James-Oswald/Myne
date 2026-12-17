@@ -5,9 +5,7 @@ static pthread_mutex_t translation_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /* Identify the declaration immediately following a Lean doc comment. */
 static int lean_kind(const char *s, size_t n) {
-    size_t i = 0;
-    const char *modifiers[] = {"private", "protected", "noncomputable", "partial", "unsafe",
-                               "local", "scoped"};
+    size_t i = 0, end;
     for (;;) {
         while (i < n && isspace((unsigned char)s[i])) {
             i++;
@@ -29,22 +27,10 @@ static int lean_kind(const char *s, size_t n) {
             }
             continue;
         }
-        int found = 0;
-        for (size_t j = 0; j < sizeof(modifiers) / sizeof(*modifiers); j++) {
-            size_t len = strlen(modifiers[j]);
-            if (i + len < n && !memcmp(s + i, modifiers[j], len) &&
-                isspace((unsigned char)s[i + len])) {
-                i += len;
-                while (i < n && isspace((unsigned char)s[i])) {
-                    i++;
-                }
-                found = 1;
-                break;
-            }
-        }
-        if (!found) {
-            break;
-        }
+        end = i;
+        while (end < n && !isspace((unsigned char)s[end])) end++;
+        if (end == n || !lean_modifier(s + i, end - i)) break;
+        i = end;
     }
     int mapped = LEAN_CODE;
     size_t longest = 0;
@@ -60,27 +46,7 @@ static int lean_kind(const char *s, size_t n) {
     if (longest) {
         return mapped;
     }
-    if (i + 8 <= n && !memcmp(s + i, "instance", 8) &&
-        (i + 8 == n || isspace((unsigned char)s[i + 8]))) {
-        return LEAN_THEOREM;
-    }
-    const char *definitions[] = {"def", "abbrev", "opaque", "structure", "class", "inductive"};
-    for (size_t j = 0; j < sizeof(definitions) / sizeof(*definitions); j++) {
-        size_t len = strlen(definitions[j]);
-        if (i + len <= n && !memcmp(s + i, definitions[j], len) &&
-            (i + len == n || isspace((unsigned char)s[i + len]))) {
-            return LEAN_DEF;
-        }
-    }
-    const char *propositions[] = {"lemma", "theorem", "corollary"};
-    for (int kind = LEAN_LEMMA; kind <= LEAN_COROLLARY; kind++) {
-        size_t len = strlen(propositions[kind - LEAN_LEMMA]);
-        if (i + len <= n && !memcmp(s + i, propositions[kind - LEAN_LEMMA], len) &&
-            (i + len == n || isspace((unsigned char)s[i + len]))) {
-            return kind;
-        }
-    }
-    return LEAN_CODE;
+    return lean_declaration_kind(s + i, end - i);
 }
 
 static const char *lean_kind_name(int kind) {

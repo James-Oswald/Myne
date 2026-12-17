@@ -1,19 +1,5 @@
 #include "myne_internal.h"
 
-
-int keyword(const char *s, size_t n) {
-    const char *kw[] = {"def",      "theorem", "lemma",     "instance", "by",       "import",
-                        "namespace", "end",     "where",     "inductive", "structure", "example",
-                        "variable", "open",    "simp",      "have",      "let",       "match",
-                        "with",     "fun",     "if",        "then",      "else"};
-    for (size_t i = 0; i < sizeof(kw) / sizeof(*kw); i++) {
-        if (strlen(kw[i]) == n && !strncmp(s, kw[i], n)) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
 static int dependency_name_char(unsigned char c) {
     return isalnum(c) || c == '_' || c == '\'' || c == '.' || c >= 0x80;
 }
@@ -42,16 +28,7 @@ static int dependency_declaration(const char *s, size_t begin, size_t end, size_
         size_t word = p;
         while (p < end && (isalpha((unsigned char)s[p]) || s[p] == '_')) p++;
         size_t word_len = p - word;
-        const char *modifiers[] = {"private", "protected", "noncomputable", "partial", "unsafe",
-                                   "local", "scoped"};
-        int modifier = 0;
-        for (size_t i = 0; i < sizeof(modifiers) / sizeof(*modifiers); i++) {
-            if (word_len == strlen(modifiers[i]) && !memcmp(s + word, modifiers[i], word_len)) {
-                modifier = 1;
-                break;
-            }
-        }
-        if (!modifier) {
+        if (!lean_modifier(s + word, word_len)) {
             p = word;
             break;
         }
@@ -59,19 +36,7 @@ static int dependency_declaration(const char *s, size_t begin, size_t end, size_
     }
     size_t cmd = p;
     while (p < end && (isalpha((unsigned char)s[p]) || s[p] == '_')) p++;
-    size_t cmd_len = p - cmd;
-    const char *definitions[] = {"def", "abbrev", "opaque", "structure", "class", "inductive"};
-    int declaration_kind = LEAN_CODE;
-    for (size_t i = 0; i < sizeof(definitions) / sizeof(*definitions); i++) {
-        if (cmd_len == strlen(definitions[i]) && !memcmp(s + cmd, definitions[i], cmd_len)) {
-            declaration_kind = LEAN_DEF;
-            break;
-        }
-    }
-    if ((cmd_len == 5 && !memcmp(s + cmd, "lemma", 5))) declaration_kind = LEAN_LEMMA;
-    if ((cmd_len == 7 && !memcmp(s + cmd, "theorem", 7))) declaration_kind = LEAN_THEOREM;
-    if ((cmd_len == 9 && !memcmp(s + cmd, "corollary", 9))) declaration_kind = LEAN_COROLLARY;
-    if ((cmd_len == 8 && !memcmp(s + cmd, "instance", 8))) declaration_kind = LEAN_THEOREM;
+    int declaration_kind = lean_declaration_kind(s + cmd, p - cmd);
     if (declaration_kind == LEAN_CODE || (p < end && !isspace((unsigned char)s[p]))) {
         return 0;
     }

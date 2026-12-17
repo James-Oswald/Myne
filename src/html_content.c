@@ -1,4 +1,5 @@
 #include "myne_internal.h"
+#include <stringzilla/utf8_runes.h>
 
 typedef struct {
     char *slug, *number, *kind;
@@ -1379,6 +1380,110 @@ static void code_text(Buf *b, const char *s, size_t start, size_t end,
     }
 }
 
+static int lean_keyword(const char *s, size_t n) {
+    if (lean_declaration_kind(s, n) != LEAN_CODE || lean_modifier(s, n)) return 1;
+
+    /* Other Lean commands, term syntax and common tactics, sorted for binary search. */
+    static const char *const words[] = {
+        "#check", "#check_failure", "#eval", "#eval!", "#exit", "#guard", "#guard_expr",
+        "#guard_msgs", "#print", "#reduce", "#synth", "#version", "#where", "#widget", "Prop",
+        "Sort", "Type", "admit", "aesop", "aesop?", "all_goals", "apply", "apply?", "as",
+        "assert!", "assumption", "at", "attribute", "axiom", "bif", "break", "builtin_initialize",
+        "by", "by?", "by_cases", "by_contra", "by_contra!", "calc", "case", "cases", "cases'",
+        "catch", "change", "classical", "clear", "coinductive", "coinductive_fixpoint", "congr",
+        "constant", "constructor", "continue", "contradiction", "conv", "convert", "decide",
+        "declare_syntax_cat", "decreasing_by", "deriving", "do", "done", "dsimp", "dsimp!",
+        "dsimp?", "elab", "elab_rules", "else", "end", "erw", "exact", "exact?", "exact_mod_cast",
+        "exacts", "example", "exfalso", "exists", "export", "ext", "extends", "fail",
+        "field_simp", "finally", "first", "for", "forall", "from", "fun", "fun_cases",
+        "fun_induction", "funext", "generalize", "grind", "guard", "guard_expr", "guard_target",
+        "have", "haveI", "hiding", "if", "import", "in", "include", "include_str", "induction",
+        "induction'", "inductive_fixpoint", "infer_instance", "infix", "infixl", "infixr",
+        "initialize", "intro", "intros", "iterate", "let", "letI", "let_expr", "linarith",
+        "macro", "macro_rules", "match", "match_expr", "matches", "meta", "module", "mut",
+        "mutual", "namespace", "native_decide", "nlinarith", "nofun", "nomatch", "nonrec",
+        "norm_cast", "norm_num", "notation", "obtain", "omega", "omit", "only", "open", "panic!",
+        "partial_fixpoint", "postfix", "prefix", "prelude", "public", "push_cast", "push_neg",
+        "rcases", "rec", "refine", "refine'", "rename_i", "renaming", "repeat", "return",
+        "revert", "rfl", "ring", "ring_nf", "rintro", "run_cmd", "run_elab", "run_meta", "rw",
+        "rw?", "rw_mod_cast", "section", "set_option", "show", "simp", "simp!", "simp?",
+        "simp_all", "simp_all!", "simp_all?", "simpa", "simpa!", "simpa?", "solve_by_elim",
+        "sorry", "specialize", "split", "subst", "suffices", "symm", "syntax", "tauto",
+        "termination_by", "termination_by?", "then", "trace_state", "trivial", "try", "unfold",
+        "universe", "universes", "unless", "unreachable!", "until", "use", "using", "variable",
+        "variables", "where", "while", "with",
+    };
+    size_t lo = 0, hi = sizeof(words) / sizeof(*words);
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        int cmp = strncmp(s, words[mid], n);
+        if (!cmp && !words[mid][n]) return 1;
+        if (cmp > 0) lo = mid + 1;
+        else hi = mid;
+    }
+    return 0;
+}
+
+/* Lean.isLetterLike and Lean.isSubScriptAlnum (Init/Meta/Defs.lean).
+   Operators and binders can touch an identifier without a space. */
+static int lean_unicode_identifier(sz_rune_t c) {
+    return (c >= 0xc0 && c <= 0x17f && c != 0xd7 && c != 0xf7) ||
+           (c >= 0x391 && c <= 0x3a9 && c != 0x3a0 && c != 0x3a3) ||
+           (c >= 0x3b1 && c <= 0x3fb && c != 0x3bb) ||
+           (c >= 0x1f00 && c <= 0x1ffe) || (c >= 0x2100 && c <= 0x214f) ||
+           (c >= 0x1d49c && c <= 0x1d59f) || (c >= 0x2080 && c <= 0x2089) ||
+           (c >= 0x2090 && c <= 0x209c) || (c >= 0x1d62 && c <= 0x1d6a) || c == 0x2c7c;
+}
+
+static size_t lean_code_token(const char *s, size_t n, size_t i, const char **syntax_class) {
+    size_t j = lean_skip_non_doc(s, n, i);
+    unsigned char c = s[i];
+    if (j > i + 1) {
+        *syntax_class = c == '/' || c == '-' ? "comment" : "str";
+        return j;
+    }
+    if (isdigit(c)) {
+        while (j < n && isdigit((unsigned char)s[j])) j++;
+        *syntax_class = "num";
+        return j;
+    }
+    if (c >= 0x80) {
+        sz_rune_t rune;
+        size_t width = sz_rune_decode(s + i, s + n, &rune);
+        if (!width) return j;
+        j = i + width;
+        if (rune == 0xab) { /* Escaped identifier «…» */
+            const char *close = finds(s + j, n - j, "»");
+            return close ? (size_t)(close - s) + strlen("»") : n;
+        }
+        if (!lean_unicode_identifier(rune)) {
+            if (rune == 0x3bb || rune == 0x2200 || rune == 0x2203) *syntax_class = "kw"; /* λ ∀ ∃ */
+            return j;
+        }
+    } else if (c == '#') {
+        if (j == n || !isalpha((unsigned char)s[j])) return j;
+    } else if (!isalpha(c) && c != '_') {
+        return j;
+    }
+    while (j < n) {
+        unsigned char next = s[j];
+        if (next < 0x80) {
+            if (!isalnum(next) && next != '_' && next != '\'' && next != '!' && next != '?') break;
+            j++;
+        } else {
+            sz_rune_t rune;
+            size_t width = sz_rune_decode(s + j, s + n, &rune);
+            if (!width || !lean_unicode_identifier(rune)) break;
+            j += width;
+        }
+    }
+    /* A component of a qualified name, such as Example.abbrev, is not a command. */
+    if ((!i || s[i - 1] != '.') && (j == n || s[j] != '.') && lean_keyword(s + i, j - i)) {
+        *syntax_class = "kw";
+    }
+    return j;
+}
+
 static void code_html(const char *s, int segment) {
     CodeHover hover = {.file = -1};
     const char *untrimmed = s;
@@ -1404,17 +1509,8 @@ static void code_html(const char *s, int segment) {
                 add(b, "\"></span>");
             }
         }
-        size_t j = lean_skip_non_doc(s, n, i);
         const char *syntax_class = NULL;
-        if (j > i + 1) {
-            syntax_class = s[i] == '/' || s[i] == '-' ? "comment" : "str";
-        } else if (isalpha((unsigned char)s[i]) || s[i] == '_') {
-            while (j < n && (isalnum((unsigned char)s[j]) || s[j] == '_')) j++;
-            if (keyword(s + i, j - i)) syntax_class = "kw";
-        } else if (isdigit((unsigned char)s[i])) {
-            while (j < n && isdigit((unsigned char)s[j])) j++;
-            syntax_class = "num";
-        }
+        size_t j = lean_code_token(s, n, i, &syntax_class);
         code_text(b, s, i, j, syntax_class, &hover);
         i = j;
     }

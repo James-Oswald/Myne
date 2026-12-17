@@ -82,6 +82,38 @@ size_t lean_doc_close(const char *s, size_t n, size_t i) {
     return lean_comment_close(s, n, i + 3);
 }
 
+/* Share the built-in declaration vocabulary across document boxes, dependency
+   discovery and syntax highlighting. The caller supplies one complete word. */
+static int lean_word_is(const char *s, size_t n, const char *word) {
+    return n && *s == *word && n == strlen(word) && !memcmp(s, word, n);
+}
+
+int lean_modifier(const char *s, size_t n) {
+    static const char *const modifiers[] = {
+        "private", "protected", "noncomputable", "partial", "unsafe", "local", "scoped"
+    };
+    for (size_t i = 0; i < sizeof(modifiers) / sizeof(*modifiers); i++) {
+        if (lean_word_is(s, n, modifiers[i])) return 1;
+    }
+    return 0;
+}
+
+int lean_declaration_kind(const char *s, size_t n) {
+    static const struct {
+        const char *word;
+        int kind;
+    } declarations[] = {
+        {"def", LEAN_DEF}, {"abbrev", LEAN_DEF}, {"opaque", LEAN_DEF},
+        {"structure", LEAN_DEF}, {"class", LEAN_DEF}, {"inductive", LEAN_DEF},
+        {"lemma", LEAN_LEMMA}, {"theorem", LEAN_THEOREM}, {"corollary", LEAN_COROLLARY},
+        {"instance", LEAN_THEOREM}
+    };
+    for (size_t i = 0; i < sizeof(declarations) / sizeof(*declarations); i++) {
+        if (lean_word_is(s, n, declarations[i].word)) return declarations[i].kind;
+    }
+    return LEAN_CODE;
+}
+
 /* Advance past non-document lexical tokens without mistaking embedded text
    for a document comment or appendix directive. This is not a Lean parser. */
 size_t lean_skip_non_doc(const char *s, size_t n, size_t i) {
