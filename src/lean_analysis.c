@@ -398,13 +398,17 @@ static void progress_bar(const char *label, unsigned done, unsigned total, const
             done, total, unit, (unsigned)(100ULL * done / total));
 }
 
-/* Keep the file count and up to two active hover bars together on a terminal.
- * In logs, only append the line that changed. */
-static void analysis_progress(AnalysisBatch *b, const HoverProgress *changed) {
+static void clear_progress(AnalysisBatch *b) {
     if (b->redraw) {
         for (int i = 0; i < b->drawn; i++) fputs("\033[F\033[2K", stderr);
     }
     b->drawn = 0;
+}
+
+/* Keep the file count and up to two active hover bars together on a terminal.
+ * In logs, only append the line that changed. */
+static void analysis_progress(AnalysisBatch *b, const HoverProgress *changed) {
+    clear_progress(b);
     if (b->redraw || !changed) {
         progress_bar("Lean analysis", b->done, b->count, "files");
         if (b->done < b->count) {
@@ -437,14 +441,23 @@ static char *analyze_one(AnalysisBatch *b, LeanWorker *w, int file) {
     unlink(records);
     if (!write_all(path, original, strlen(original)) &&
         !write_all(snapshot, files[file].data, strlen(files[file].data)) &&
-        fprintf(w->requests, "%s%s\n", b->cacheable ? "" : "no-cache ", b->mode) >= 0 && !fflush(w->requests)) {
+        fprintf(w->requests, "%s%s%s%s\n", b->cacheable ? "" : "no-cache ",
+                lean_incremental && b->cacheable && w == &primary ? "watch " : "",
+                lean_workers == 2 && b->count == 1 ? "parallel " : "",
+                b->mode) >= 0 && !fflush(w->requests)) {
         char line[256];
         while (fgets(line, sizeof(line), w->replies)) {
             line[strcspn(line, "\r\n")] = 0;
             if (!strcmp(line, "MYNE_ERROR")) break;
             if (!strcmp(line, "MYNE_OK")) { result = read_all(records); break; }
             unsigned done, total;
-            if (sscanf(line, "MYNE_HOVERS\t%u\t%u", &done, &total) == 2 && total && done <= total) {
+            if (sscanf(line, "MYNE_REUSED\t%u", &done) == 1) {
+                pthread_mutex_lock(&b->lock);
+                clear_progress(b);
+                fprintf(stderr, "myne: reused %u Lean hover targets in %s\n", done, files[file].rel);
+                if (b->redraw) analysis_progress(b, NULL);
+                pthread_mutex_unlock(&b->lock);
+            } else if (sscanf(line, "MYNE_HOVERS\t%u\t%u", &done, &total) == 2 && total && done <= total) {
                 pthread_mutex_lock(&b->lock);
                 HoverProgress *h = &b->hovers[w == &extra];
                 /* Limit redirected output to milestones, even on very long proofs. */

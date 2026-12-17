@@ -510,6 +510,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     snprintf(output, sizeof(output), "%s", resolved_output);
+    lean_incremental = watch && lean_cache_enabled;
     unsigned long long previous = watch ? project_fingerprint() ^ lean_watch_environment(0) : 0;
     int compile_pdf = pdf || (watch && !strcmp(format, "both"));
     if (build(compile_pdf)) {
