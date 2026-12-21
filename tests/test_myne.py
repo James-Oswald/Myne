@@ -728,6 +728,41 @@ for (const platform of ['Win32', 'MacIntel']) {
             self.assertIn("Second version.", (base / "out/html/section-001.html").read_text())
             self.assertEqual(old_tex, (base / "out/tex/src/document.tex").read_text())
 
+    def test_web_paragraph_breaks_only_separate_prose(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base / "main.lean").write_bytes(
+                b"/-!\r\n## Theory of Computation\r\n\r\n"
+                b"Start with a machine.\r\n\r\n"
+                b"\\subsection{Turing Machines}  \r\n\r\n"
+                b"We write $A$ for an\r\n    indented\r\n\tcontinuation.\r\n"
+                b" \t\r\n\r\nAnother paragraph.\\\\Next line.\r\n\r\n"
+                b"### Realizers\r\n\\label{realizers}\r\n\r\n"
+                b"Work on \\emph{every} name.\r\n-/\r\n"
+            )
+            result = run("-i", "main.lean", "-f", "html", cwd=base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            page = (base / "out/html/section-001.html").read_text()
+            self.assertEqual(page.count("<br><br>"), 1)
+            self.assertIn("for an indented continuation.<br><br>Another paragraph.<br>Next line.", page)
+            self.assertRegex(page, r"Turing Machines</h2>\s*We write")
+            self.assertRegex(page, r"Realizers</h2>\s*Work on <em>every</em> name.")
+
+    def test_web_blocks_supply_their_own_spacing(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base / "main.tex").write_text(
+                "\\section{Examples}\n\nA display.\n\n$$a+b$$\n\n"
+                "A list.\n\n\\begin{itemize}\n\\item First\n\n\\item Second\n\\end{itemize}\n\n"
+                "An equation.\n\n\\begin{equation}x=y\\end{equation}\n\n"
+                "A final paragraph.\n\n$z$ is inline.\n"
+            )
+            result = run("-i", "main.tex", "-f", "html", cwd=base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            page = (base / "out/html/section-001.html").read_text()
+            self.assertEqual(page.count("<br><br>"), 1)
+            self.assertIn('A final paragraph.<br><br><span class=math>$z$</span> is inline.', page)
+
     def test_latex_quotation_marks_render_on_web(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)

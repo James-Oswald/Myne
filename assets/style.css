@@ -144,7 +144,7 @@ main { max-width: 56rem; margin: 0 auto; padding: 3rem 2rem 6rem; }
 @media (min-width: 1101px) {
     main { margin-left: max(15rem, calc((100vw - 41rem) / 2)); margin-right: 2rem; }
 }
-h1, h2, h3, h4 { line-height: 1.2; }
+h1, h2, h3, h4, h5, h6 { line-height: 1.2; margin-bottom: 0.5em; }
 h1 { font-size: 2.5rem; }
 .authors { margin: 0 0 1.75rem; line-height: 1.5; }
 p { line-height: 1.65; }
@@ -262,7 +262,7 @@ body[data-style=plain] .lean-block.corollary header {
 .page-toc h2 { margin: 0 0 0.6rem; font-size: 1rem; }
 .page-toc ul { margin: 0; padding-left: 1.2rem; }
 .page-toc li { margin: 0.3rem 0; }
-.declaration-anchor { scroll-margin-top: 5rem; }
+.declaration-anchor, [id^="page-heading-"], [id^="myne-target-"] { scroll-margin-top: 5rem; }
 body[data-graph-page] { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; }
 body[data-graph-page] .site-header { flex: 0 0 auto; }
 .dependency-page { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; width: 100%; max-width: none; margin: 0; padding: 0.75rem 1rem 1rem; }

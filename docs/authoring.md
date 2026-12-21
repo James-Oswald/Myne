@@ -33,10 +33,14 @@ and uses a shared declaration counter in each section. Adjust
 
 ## Math and formatting
 
+In web prose, a blank line separates paragraphs. Indenting a wrapped
+line keeps it in the same paragraph. Headings, display math and lists
+already provide their own spacing. Use `\\` for an explicit line break.
+
 | Purpose | Syntax |
 | --- | --- |
 | Inline and display math | `$a+b$`, `$$a+b=c$$` |
-| Text emphasis | `\textit{italic}`, `\textbf{bold}` |
+| Text emphasis | `\emph{emphasis}`, `\textit{italic}`, `\textbf{bold}` |
 | Lists | `itemize` or `enumerate` environments with `\item` |
 | Headings | `\part`, `\chapter`, `\section`, `\subsection`, `\subsubsection`, `\paragraph` |
 | Figure | `\includegraphics{figures/plot.png}` |

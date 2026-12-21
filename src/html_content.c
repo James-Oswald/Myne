@@ -943,6 +943,12 @@ static size_t doc_link_html(Buf *b, const char *s, size_t n) {
 
 typedef enum { PROSE, FORMATTED_HOVER, PLAIN_HOVER } InlineMode;
 
+/* Displays and TeX environments provide their own vertical spacing. */
+static int starts_block(const char *s, size_t n) {
+    return (n >= 2 && !memcmp(s, "$$", 2)) ||
+           (n > 6 && !memcmp(s, "\\begin", 6) && (s[6] == '{' || isspace((unsigned char)s[6])));
+}
+
 /* Plain Lean documentation shares links and code spans with document prose,
    but its contents must never be interpreted as TeX commands. */
 static void render_inline(Buf *b, const char *s, size_t n, int depth, InlineMode mode) {
@@ -950,6 +956,9 @@ static void render_inline(Buf *b, const char *s, size_t n, int depth, InlineMode
         return;
     }
     int hover = mode == FORMATTED_HOVER;
+    /* The buffer can already contain a heading, its anchor or an opening tag.
+       Only text in this run can precede a paragraph break. */
+    size_t prose_start = b->n;
     for (size_t i = 0; i < n;) {
         if (s[i] == '`') {
             i += doc_code_html(b, s + i, n - i, mode != PLAIN_HOVER);
@@ -983,6 +992,7 @@ static void render_inline(Buf *b, const char *s, size_t n, int depth, InlineMode
                 add(b, display ? "<div class=math>$$" : "<span class=math>$");
                 escape_n(b, s + k, end - (s + k));
                 add(b, display ? "$$</div>" : "$</span>");
+                if (display) prose_start = b->n;
                 i = (size_t)(end - s) + (display ? 2 : 1);
                 continue;
             }
@@ -1047,10 +1057,12 @@ static void render_inline(Buf *b, const char *s, size_t n, int depth, InlineMode
                 }
             } else if (has && (!strcmp(cmd, "ref") || !strcmp(cmd, "cref"))) {
                 ref_placeholder(b, trim(arg), !strcmp(cmd, "cref"), 1);
-            } else if (has && (!strcmp(cmd, "textit") || !strcmp(cmd, "textbf"))) {
-                add(b, !strcmp(cmd, "textit") ? "<em>" : "<strong>");
+            } else if (has && (!strcmp(cmd, "textit") || !strcmp(cmd, "emph") ||
+                               !strcmp(cmd, "textbf"))) {
+                int bold = !strcmp(cmd, "textbf");
+                add(b, bold ? "<strong>" : "<em>");
                 render_inline(b, arg, strlen(arg), depth + 1, mode);
-                add(b, !strcmp(cmd, "textit") ? "</em>" : "</strong>");
+                add(b, bold ? "</strong>" : "</em>");
             } else if (has && (!strcmp(cmd, "cite") || !strcmp(cmd, "citet"))) {
                 cite_group_html(b, arg, !strcmp(cmd, "citet"));
             } else if (has && !strcmp(cmd, "footnote")) {
@@ -1072,6 +1084,7 @@ static void render_inline(Buf *b, const char *s, size_t n, int depth, InlineMode
                     die("unclosed %s environment", arg);
                 } else {
                     list_html(b, s + p, end - (s + p), kind, depth);
+                    prose_start = b->n;
                     p = (size_t)(end - s) + strlen(kind == 1 ? "\\end{itemize}"
                                                               : "\\end{enumerate}");
                 }
@@ -1088,6 +1101,7 @@ static void render_inline(Buf *b, const char *s, size_t n, int depth, InlineMode
                     inline_html(&pages[0].body, trimmed, strlen(trimmed), depth + 1);
                     current = previous_page;
                     add(&pages[0].body, "</p></section>");
+                    prose_start = b->n;
                     free(contents);
                     p = (size_t)(end - s) + strlen("\\end{abstract}");
                     while (p < n && isspace((unsigned char)s[p])) {
@@ -1106,6 +1120,7 @@ static void render_inline(Buf *b, const char *s, size_t n, int depth, InlineMode
                     add(b, "<div class=math>$$");
                     escape_n(b, s + p, end - (s + p));
                     add(b, "$$</div>");
+                    prose_start = b->n;
                     p = (size_t)(end - s) + 14;
                 }
             }
@@ -1115,20 +1130,20 @@ static void render_inline(Buf *b, const char *s, size_t n, int depth, InlineMode
             free(arg);
             continue;
         }
-        if (s[i] == '\n') {
+        if (isspace((unsigned char)s[i])) {
             size_t j = i;
-            while (j < n && (s[j] == '\n' || s[j] == '\r' || s[j] == ' ')) {
+            size_t lines = 0;
+            while (j < n && isspace((unsigned char)s[j])) {
+                if (s[j] == '\n') lines++;
                 j++;
             }
-            if (!b->n) {
-                i = j;
-                continue;
-            }
-            if (j - i > 1 && j < n) {
+            int leading = b->n == prose_start;
+            if (!leading && lines > 1 && j < n && !starts_block(s + j, n - j)) {
                 add(b, "<br><br>");
-            } else {
+            } else if (b->n) {
                 ch(b, ' ');
             }
+            if (leading) prose_start = b->n;
             i = j;
             continue;
         }
