@@ -143,7 +143,7 @@ static void *server_thread(void *unused) {
             int len = snprintf(body, sizeof(body), "%lu", value);
             int h = snprintf(head, sizeof(head),
                              "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: "
-                             "no-store\r\nContent-Length: %d\r\n\r\n",
+                             "no-store\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
                              len);
             send_all(client, head, h);
             send_all(client, body, len);
@@ -171,13 +171,14 @@ static void *server_thread(void *unused) {
         int file_fd = f ? fileno(f) : -1;
 #endif
         if (!f || fstat(file_fd, &st) || !S_ISREG(st.st_mode)) {
-            const char *msg = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
+            const char *msg = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n"
+                              "Connection: close\r\n\r\n";
             send_all(client, msg, strlen(msg));
         } else {
             char head[300], buf[16384];
             int h = snprintf(head, sizeof(head),
                              "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: "
-                             "%lld\r\nCache-Control: no-store\r\n\r\n",
+                             "%lld\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
                              mime(file), (long long)st.st_size);
             send_all(client, head, h);
             size_t len;

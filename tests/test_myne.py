@@ -2300,15 +2300,15 @@ example (Γ : Context) (A : Formula) (h : Γ ⊬ A) :
             proc = subprocess.Popen([str(MYNE), "--serve", "--port", str(port)],
                                     cwd=base, stdout=subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL)
+            # Reuse the client so it relies on Myne to signal when to reconnect.
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
             try:
                 def get(path: str) -> tuple[int, str]:
-                    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
                     conn.request("GET", path)
                     response = conn.getresponse()
                     data = response.read().decode()
-                    status = response.status
-                    conn.close()
-                    return status, data
+                    self.assertEqual(response.getheader("Connection"), "close", path)
+                    return response.status, data
 
                 deadline = time.monotonic() + 5
                 while True:
@@ -2317,10 +2317,11 @@ example (Γ : Context) (A : Formula) (h : Γ ⊬ A) :
                         if status == 200:
                             break
                     except OSError:
-                        pass
+                        conn.close()
                     self.assertLess(time.monotonic(), deadline, "server did not start")
                     time.sleep(0.1)
                 self.assertIn("Before", get("/")[1])
+                self.assertEqual(get("/missing.html"), (404, ""))
                 source.write_text("/-! # After -/\n")
                 deadline = time.monotonic() + 5
                 while get("/__myne_epoch")[1] == before:
@@ -2331,6 +2332,7 @@ example (Γ : Context) (A : Formula) (h : Γ ⊬ A) :
                 time.sleep(1)
                 self.assertIn("After", get("/")[1])
             finally:
+                conn.close()
                 proc.terminate()
                 proc.wait(timeout=5)
 
