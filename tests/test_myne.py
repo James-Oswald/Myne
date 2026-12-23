@@ -2247,6 +2247,19 @@ example (Γ : Context) (A : Formula) (h : Γ ⊬ A) :
                 self.assertLess(time.monotonic(), deadline, "server did not start")
                 time.sleep(0.1)
             self.assertIn("Basic Arithmetic Examples", html)
+            # A browser can send several KiB of cookies, split across reads.
+            with socket.create_connection(("127.0.0.1", port), timeout=2) as client:
+                client.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\nCookie: preview=" +
+                               b"x" * 3000 + b"\r\n\r")
+                client.settimeout(0.1)
+                with self.assertRaises(socket.timeout):
+                    client.recv(1)
+                client.settimeout(2)
+                client.sendall(b"\n")
+                with http.client.HTTPResponse(client) as response:
+                    response.begin()
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.read().decode(), html)
         finally:
             proc.terminate()
             proc.wait(timeout=5)

@@ -1,4 +1,7 @@
 #include "myne_internal.h"
+#ifndef _WIN32
+#include <sys/time.h>
+#endif
 
 static unsigned long long fingerprint_tree(const char *dir, int depth) {
     if (depth > 32) {
@@ -109,6 +112,35 @@ static void send_all(myne_socket fd, const char *s, size_t n) {
     }
 }
 
+/* Closing with unread request bytes can reset the connection and discard the
+ * response. Read through the blank line even when headers span several reads. */
+static int read_headers(myne_socket client, char *req, size_t capacity) {
+    /* An idle browser connection must not block the single preview thread. */
+#ifdef _WIN32
+    DWORD timeout = 1000;
+#else
+    struct timeval timeout = {1, 0};
+#endif
+    if (setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeout, sizeof(timeout))) {
+        return 0;
+    }
+    size_t used = 0;
+    while (used < capacity - 1) {
+        int n = (int)recv(client, req + used, (int)(capacity - 1 - used), 0);
+        if (n <= 0) {
+            return 0;
+        }
+        /* The previous read may have ended partway through the delimiter. */
+        size_t start = used > 3 ? used - 3 : 0;
+        used += (size_t)n;
+        req[used] = 0;
+        if (strstr(req + start, "\r\n\r\n")) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* The browser polls the epoch endpoint and reloads after a successful rebuild. */
 static void *server_thread(void *unused) {
     myne_socket fd = *(myne_socket *)unused;
@@ -119,13 +151,8 @@ static void *server_thread(void *unused) {
         if (client == SOCKET_INVALID) {
             continue;
         }
-        char req[2048] = {0};
-#ifdef _WIN32
-        int n = recv(client, req, (int)sizeof(req) - 1, 0);
-#else
-        ssize_t n = recv(client, req, sizeof(req) - 1, 0);
-#endif
-        if (n <= 0 || strncmp(req, "GET /", 5)) {
+        char req[32 * 1024 + 1];
+        if (!read_headers(client, req, sizeof(req)) || strncmp(req, "GET /", 5)) {
             socket_close(client);
             continue;
         }
