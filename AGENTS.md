@@ -11,6 +11,31 @@
 - Derive dependencies from the declarations. Authors should never have to
   maintain a second list of which lemmas each theorem uses.
 
+## Choose an analysis level for every new feature
+
+Before implementing a feature, ask **What level does this belong at?**
+Choose the lowest level where its cost fits the way authors use that build.
+Consider both a cold build and the work repeated after an edit. The timing
+targets guide design decisions and will vary with the project and machine.
+
+- **Level 0 (`-a0`, default)** keeps writing and live preview immediate.
+  Aim for subsecond builds. Read source text directly and never start Lean
+  or Lake. The dependency graph uses text matching.
+- **Level 1 (`-a1` or `-a`)** supports frequent rebuilds while working on
+  proofs. Aim for under ten seconds. Share one Lean pass per file for the
+  whole document's dependency graph, main-text proof states and one level
+  of hovers.
+- **Level 2 (`-a2`)** favors deeper exploration of the main text. Put
+  expensive recursive work here, including hovers inside other hovers.
+- **Level 3 (`-a3` or `-A`)** favors completeness across the entire document.
+  Include recursive appendix hovers, appendix proof states and experimental
+  LaTeX formula hovers.
+
+Each level builds on the previous one. Keep expensive work out of lower
+levels, including during cache generation. Check that selecting a lower
+level actually skips the work and that switching levels reuses compatible
+results.
+
 ## Keep ordinary builds fast
 
 - Process source text directly. Preserve the C99 subset, TCC compatibility,
