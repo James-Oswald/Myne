@@ -13,7 +13,7 @@ int nlean_dependency_decls, lean_dependency_cap;
 unsigned char *dependency_edge_cache;
 int dependency_edge_width, elaborated_dependency_graph;
 int lean_hover_enabled, formula_hover_enabled, appendix_hover_enabled;
-int lean_hover_depth = 1;
+int web_analysis_level = -1, lean_hover_depth = 1;
 int lean_cache_enabled = 1, lean_workers = 2, lean_incremental;
 Bib bibs[MAX_BIB];
 int nbibs, ncites;

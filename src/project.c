@@ -556,6 +556,14 @@ static void config_strip_comment(char *line) {
     }
 }
 
+int parse_analysis_level(const char *value, const char *option) {
+    if (value[0] < '0' || value[0] > '3' || value[1]) {
+        die("%s must be 0, 1, 2 or 3", option);
+        return -1;
+    }
+    return value[0] - '0';
+}
+
 /* Parse the documented manifest keys and mapping tables. */
 void load_config(const char *path) {
     char *data = read_all(path);
@@ -666,6 +674,8 @@ void load_config(const char *path) {
             }
         } else if (!strcmp(key, "pageHeading")) {
             page_heading = unquote(value);
+        } else if (!strcmp(key, "analysisLevel")) {
+            web_analysis_level = parse_analysis_level(value, key);
         } else if (!strcmp(key, "leanHover")) {
             if (!config_bool(value, &lean_hover_enabled)) {
                 die("leanHover must be true or false");

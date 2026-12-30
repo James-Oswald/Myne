@@ -36,19 +36,37 @@ is unavailable or its context is lost.
 
 ## Choose the analysis mode
 
-The default graph matches names in source text. This is fast but can
-misidentify dependencies or miss references introduced by notation and
-tactics. A successful text build says nothing about proof correctness.
+Choose how much work Myne does for an HTML build. A plain `myne -S` starts
+with level 0 unless the project requests Lean analysis.
+
+| Level | When to use it | Lean features |
+| --- | --- | --- |
+| `-a0` | Preview edits immediately | Read source text only. The graph matches names in the text. |
+| `-a1` or `-a` | Read proofs while editing | Compute dependencies with Lean. Show tactic goals and one level of hovers in the main text. |
+| `-a2` | Explore nested types and expressions | Add fully recursive hovers in the main text. |
+| `-a3` or `-A` | Include the entire document | Extend recursive hovers and proof states to appendices and enable [formula hovers](#experimental-formula-hovers). |
+
+Level 0 never starts Lean, even if the project enables it. Text matching
+can miss references introduced by notation or tactics. A successful text
+build says nothing about proof correctness.
+
+Levels 1 through 3 use the same elaborated dependency graph, including
+appendices. Myne shares one Lean pass per relevant file between dependencies
+and hovers. Recursive hovers can take much longer on large proofs.
 
 For a trusted project with Lean installed, try
 
 ```sh
-./bin/myne -i examples/basic -f html --lean-analysis --serve
+./bin/myne -i examples/basic -f html -a1 --serve
 ```
 
 Myne uses `lean` for standalone files and `lake env lean` in a Lake project.
 Build imported modules with `lake build` first. Lean commands can execute
 code. These features apply only to the HTML part of a build.
+
+Use `--lean-analysis=N` for the long form. Bare `--lean-analysis` selects
+level 1 and `--full-analysis` selects level 3. If you give several levels,
+the last one wins. To enable just one feature, use either of these flags.
 
 - `-H` (`--lean-hover`) shows expressions, inferred types and documentation
   when you hover over Lean code and enables expandable proof states.
@@ -57,35 +75,32 @@ code. These features apply only to the HTML part of a build.
   Lean errors fail the build. If a name is missing or ambiguous after
   elaboration, Myne warns and uses text matching for that declaration,
   skipping ambiguous text matches. Other edges still use Lean's results.
-- `-a` (`--lean-analysis`) enables both features with one Lean pass per relevant
-  file, just like combining the two individual flags.
-- `-A` (`--full-analysis`) adds [LaTeX formula hovers](#experimental-formula-hovers)
-  to `-a`. The browser matches formulas using the same Lean results.
 
 ### Hover depth
 
-With `-a`, `-A`, `-H` or `leanHover = true`, Myne generates one level of
-tooltips by default. Use `-r N` (`--hover-depth N`) to change how many levels
-Lean generates. A term in code, an expanded proof state or a rendered
-formula opens the first level.
+The analysis level chooses a set of features. Use `-r N` (`--hover-depth N`)
+to change only how many levels of tooltips Lean generates. A term in code,
+an expanded proof state or a rendered formula opens the first level.
 
 | Command | Result |
 | --- | --- |
 | `myne -a -r 0` | Keep elaborated dependencies and skip all Lean hovers and proof states. |
 | `myne -a` | Show the first tooltip with its expression, type and documentation. |
 | `myne -a -r 2` | Allow a second tooltip on terms inside the first tooltip. |
-| `myne -a -r -1` | Generate fully recursive tooltips. This can take much longer on large proofs. |
+| `myne -a -r -1` | Generate fully recursive tooltips, like `-a2`. |
+| `myne -A -r 1` | Include appendices and formula hovers with just one tooltip level. |
 
 Any positive integer sets the maximum number of levels. For example,
 `myne -r 2` enables two levels without requesting elaborated dependencies.
-The depth setting takes precedence regardless of flag order.
+The depth setting overrides levels 1 through 3 regardless of flag order.
+An explicit `-a0` disables all Lean features, including `-H`, `-d` and `-r`.
 
 ### Appendices
 
-By default, Myne skips hovers and proof states in appendices. With `-a` or
-`-A`, Lean still checks appendix files for dependency edges. With `-H` alone,
-Myne skips appendix-only files entirely. In a shared file it generates hovers
-only for code displayed in the main text.
+At levels 1 and 2, Myne skips hovers and proof states in appendices by
+default. Lean still checks appendix files for dependency edges. With `-H`
+alone, Myne skips appendix-only files entirely. In a shared file it generates
+hovers only for code displayed in the main text. Level 3 includes both.
 
 This applies to [named appendices](authoring.md#appendices), material after
 `\appendix`, and headings beginning with “Appendix” or “Appendices”, such as
@@ -149,10 +164,9 @@ to close the tooltip.
 
 ### Experimental formula hovers
 
-Myne renders LaTeX with KaTeX in every mode. Hovers on the rendered
-formulas are off by default. Use `myne -S -A` to preview a project with
-formula hovers, Lean code hovers, proof states and elaborated dependencies.
-Switching between `-a` and `-A` reuses cached Lean analysis.
+Myne renders LaTeX with KaTeX in every mode. Level 3 (`myne -S -A`) also
+enables hovers on rendered formulas. The browser matches formulas using
+the same Lean results as code hovers.
 
 To add formula hovers whenever code hovers are enabled, set this in
 `myne.toml`.
@@ -162,7 +176,7 @@ To add formula hovers whenever code hovers are enabled, set this in
 formulaHover = true
 ```
 
-This setting takes effect with `-H`, `-a` or `leanHover = true`. It leaves
+This setting takes effect with `-H`, `-a1`, `-a2` or `leanHover = true`. It leaves
 plain source builds and dependencies-only builds unchanged.
 
 Try this declaration in a Lean file.
@@ -218,14 +232,18 @@ reading aids and do not verify that the prose agrees with the Lean statement.
 
 ### Project defaults
 
-To make `--lean-analysis` the default for a project, set both options in
-`myne.toml` as follows.
+To make level 1 the default for a project, add this to `myne.toml`.
 
 ```toml
 [web]
-leanHover = true
-dependencyGraph = "elaborated"
+analysisLevel = 1
 ```
+
+A command-line level overrides `analysisLevel`. For example, run `myne -S -a0`
+while writing and `myne -a3` to build the full site. A level sets both code
+hovers and the graph mode. Omit it to configure `leanHover` and
+`dependencyGraph` independently. At levels 1 and 2 you can opt into
+`appendixHover` or `formulaHover` separately.
 
 ## Workers and caching
 
@@ -261,8 +279,12 @@ chapter leaves unrelated chapters cached. The worker can reuse its last import
 environment for the same ordered imports and module visibility, while
 elaborating each file’s commands separately.
 
-A combined analysis can also satisfy a hover-only or dependencies-only
-request. If you edit a pinned checkout without changing its revision, or a
+Myne keeps the single-level and recursive results separately, so you can
+switch back to level 1 after a full build. Levels 2 and 3 share results for
+files entirely in the main text. A combined analysis can also satisfy a
+hover-only or dependencies-only request.
+
+If you edit a pinned checkout without changing its revision, or a
 Lean command reads untracked external data, run with `--no-cache` for fresh
 results. Build imported modules with Lake as usual.
 

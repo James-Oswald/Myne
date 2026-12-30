@@ -302,14 +302,25 @@ static Hash hover_key(int file) {
     return mix(h, ranges->s, ranges->n);
 }
 
-static char *entry_path(const char *dir, int file, const char *mode) {
+/* Keep the presets side by side. Only mixed files have different recursive
+ * results at -a2 and -a3. Custom positive depths share one extra slot. */
+enum { HOVER_SINGLE, HOVER_RECURSIVE, HOVER_RECURSIVE_MAIN, HOVER_BOUNDED, HOVER_VARIANTS };
+
+static int hover_variant(int file) {
+    if (!files[file].hover_ranges.n || lean_hover_depth == 1) return HOVER_SINGLE;
+    if (lean_hover_depth > 1) return HOVER_BOUNDED;
+    return files[file].skipped_appendix_hovers ? HOVER_RECURSIVE_MAIN : HOVER_RECURSIVE;
+}
+
+static char *entry_path(const char *dir, int file, const char *mode, int variant) {
     Hash id = mix_string(mix_string(HASH_INIT, files[file].rel), mode);
+    if (variant != HOVER_SINGLE) id = mix(id, &variant, sizeof(variant));
     char name[32];
     snprintf(name, sizeof(name), "%016llx.cache", id);
     return join(dir, name);
 }
 
-/* Store one entry per source path and mode. A partial or stale entry is a miss. */
+/* A partial or stale entry is a miss. */
 static int restore(const char *path, Hash key, int file, int *imports_changed) {
     char *entry = read_all(path);
     if (!entry) return 0;
@@ -583,12 +594,18 @@ void lean_analyze_files(const int *queue, int total, int with_deps) {
         int file = queue[i];
         if (!cacheable) { misses[count++] = file; continue; }
         const char *mode = analysis_mode(file, with_deps);
-        paths[file] = entry_path(dir, file, mode);
+        int variant = hover_variant(file);
+        paths[file] = entry_path(dir, file, mode, variant);
         if (restore(paths[file], source_key(env, file, mode), file, &changed)) continue;
         if (strcmp(mode, "both")) {
-            char *both = entry_path(dir, file, "both");
-            int hit = restore(both, source_key(env, file, "both"), file, &changed);
-            free(both);
+            /* Dependency-only requests can use any combined result. */
+            Hash key = source_key(env, file, "both");
+            int hit = 0, end = files[file].hover_ranges.n ? variant + 1 : HOVER_VARIANTS;
+            for (int v = variant; v < end && !hit; v++) {
+                char *both = entry_path(dir, file, "both", v);
+                hit = restore(both, key, file, &changed);
+                free(both);
+            }
             if (hit) continue;
         }
         misses[count++] = file;

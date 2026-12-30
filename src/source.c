@@ -711,7 +711,7 @@ void flatten(int id, int depth) {
                         char range[48];
                         snprintf(range, sizeof(range), "%zu-%zu ", box->first_line, line);
                         add(&f->hover_ranges, range);
-                    }
+                    } else f->skipped_appendix_hovers = 1;
                 }
                 box->statement_review = doc.statement_review;
                 box->proof_review = doc.proof_review;

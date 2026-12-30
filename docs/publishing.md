@@ -64,10 +64,13 @@ container is downloaded on the runner. TeX packages are not installed with
 `apt-get` on each build. PDF builds require an Ubuntu runner with Docker and
 an output directory inside the workspace.
 
-Set `lean-analysis: true` to include both Lean hover information and
-elaborated dependencies, or enable just one with `lean-hover: true` or
-`elaborated-deps: true`. Install the project’s Lean toolchain and build its
-imported modules before running the action.
+Set `lean-analysis` to a [level from 0 to 3](analysis.md#choose-the-analysis-mode).
+For example, `'2'` adds recursive hovers to the main text and `'3'` includes
+appendices and formula hovers. The existing value `true` selects level 1.
+Omitting the input or using `false` keeps the project settings. Use `'0'` to
+force a source-only build. You can still enable just one feature with
+`lean-hover: true` or `elaborated-deps: true`. For builds that use Lean,
+install the project’s Lean toolchain and build its imported modules first.
 
 ```yaml
 - uses: James-Oswald/Myne/.github/actions/build-myne@main
@@ -76,6 +79,6 @@ imported modules before running the action.
     output-directory: myne-out
     build-pdf: true
     tex-main-file: Final.tex
-    lean-analysis: true
+    lean-analysis: '1'
     upload-pages-artifact: true
 ```

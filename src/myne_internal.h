@@ -92,7 +92,7 @@ typedef struct {
     Buf hover_ranges;
     LeanCapture *captures;
     size_t ncaptures;
-    int lean, state, has_boxes, for_tex;
+    int lean, state, has_boxes, for_tex, skipped_appendix_hovers;
     long long stamp;
 } File;
 
@@ -154,7 +154,8 @@ extern LeanDependencyDecl *lean_dependency_decls;
 extern int nlean_dependency_decls, lean_dependency_cap;
 extern unsigned char *dependency_edge_cache;
 extern int dependency_edge_width, elaborated_dependency_graph;
-extern int lean_hover_enabled, lean_hover_depth, formula_hover_enabled, appendix_hover_enabled;
+extern int web_analysis_level, lean_hover_enabled, lean_hover_depth;
+extern int formula_hover_enabled, appendix_hover_enabled;
 extern int lean_cache_enabled, lean_workers, lean_incremental;
 extern Bib bibs[MAX_BIB];
 extern int nbibs, ncites;
@@ -247,6 +248,7 @@ void load_bibliographies(int file_limit);
 void missing_bibliography(const char *source, const char *contents, size_t offset,
                           const char *ref, const char *path);
 void load_config(const char *path);
+int parse_analysis_level(const char *value, const char *option);
 int mkdirs(const char *path);
 char *path_from(const char *from, const char *ref);
 void project_assets(const char *rel, const char *html, const char *tex, int depth);

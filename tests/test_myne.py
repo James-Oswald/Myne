@@ -192,6 +192,13 @@ example (abbreviation abbrev₁ αabbrev abbrev? abbrev! : Count) : Count :=
                 self.assertEqual(bool(re.search(rf"Lean hovers .*: {name}\.lean", result.stderr)),
                                  name == "Main")
 
+            for flag, hits in (("-a2", 2), ("-a3", 1), ("-a2", 3)):
+                result = run(flag, cwd=base)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"reused Lean analysis for {hits}/3 files", result.stderr)
+                for i, path in enumerate(sections):
+                    self.assertEqual("data-lean-goals" in path.read_text(), i == 1 or flag == "-a3")
+
             result = run("-H", "-n", cwd=base)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("0/1 files (0%): Main.lean", result.stderr)
@@ -235,7 +242,7 @@ example (abbreviation abbrev₁ αabbrev abbrev? abbrev! : Count) : Count :=
             graph = (html / "dependencies.html").read_text()
             self.assertIn('data-from="0" data-to="2"', graph)
             self.assertIn('data-from="2" data-to="1"', graph)
-            cached, appendix = build("-A")
+            cached, appendix = build("-a1")
             self.assertIn("reused Lean analysis for 1/1 files", cached)
             self.assertNotIn("data-lean-", appendix)
 
@@ -250,6 +257,46 @@ example (abbreviation abbrev₁ αabbrev abbrev? abbrev! : Count) : Count :=
             config.write_text(manifest)
             _, appendix = build("-a")
             self.assertNotIn("data-lean-", appendix)
+
+    @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
+    def test_analysis_levels_in_a_file_with_an_appendix(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            manifest = base / "myne.toml"
+            manifest.write_text('root = "Main.lean"\n[web]\nanalysisLevel = 3\n')
+            (base / "Main.lean").write_text(
+                "/-- @formula $$P \\land P$$ -/\n"
+                "theorem pair (P : Prop) (p : P) : And P P := by exact ⟨p, p⟩\n"
+                "--myne:appendix_start Details\n"
+                "/-- A corollary. -/\n"
+                "theorem extra (P : Prop) (p : P) : P ∧ P := by exact pair P p\n"
+                "--myne:appendix_end\n"
+            )
+            html = base / "out/html"
+
+            def build(level, *flags, cached=False):
+                result = run(*flags, cwd=base)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("reused Lean analysis for 1/1 files" in result.stderr, cached)
+                main = (html / "index.html").read_text()
+                appendix = (html / "section-002.html").read_text()
+                graph = (html / "dependencies.html").read_text()
+                self.assertIn("This graph uses Lean's elaborated types", graph)
+                self.assertIn('data-from="0" data-to="1"', graph)
+                self.assertIn("data-lean-goals", main)
+                self.assertEqual("data-lean-type-hints" in main, level >= 2)
+                self.assertEqual("data-lean-apps" in main, level == 3)
+                self.assertEqual("data-lean-goals" in appendix, level == 3)
+                self.assertEqual("data-lean-type-hints" in appendix, level == 3)
+                return main, appendix, graph
+
+            single = build(1, "-a")
+            recursive = build(2, "-a2")
+            full = build(3, "-a3")
+            self.assertEqual(single, build(1, "-a1", cached=True))
+            self.assertEqual(recursive, build(2, "--lean-analysis=2", cached=True))
+            for flags in ((), ("-A",), ("--full-analysis",), ("--lean-analysis", "3")):
+                self.assertEqual(full, build(3, *flags, cached=True))
 
     def test_hover_depth_validation_and_zero_override(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -383,7 +430,7 @@ example (abbreviation abbrev₁ αabbrev abbrev? abbrev! : Count) : Count :=
             passes = base / "passes.log"
             self.assertFalse(passes.exists())
             for flags in (("--lean-analysis",), ("--lean-hover", "--elaborated-deps"),
-                          ("-A",), ("-a",), ("-H", "-d"), ("--full-analysis",)):
+                          ("-A", "-r", "1"), ("-a",), ("-H", "-d"), ("--full-analysis", "-r", "1")):
                 with self.subTest(flags=flags):
                     result = run(*flags, cwd=base)
                     self.assertEqual(result.returncode, 0, result.stderr)
@@ -542,7 +589,7 @@ example (abbreviation abbrev₁ αabbrev abbrev? abbrev! : Count) : Count :=
             self.assertEqual(default, explicit)
             self.assertIn("reused Lean analysis for 1/1 files", log)
 
-            page, _, _ = build("-a", "-r", "2")
+            page, _, _ = build("-r", "2", "-a2")
             terms = dict(page.terms(page.steps[2], "goals"))
             for h in (page.binders["h"], terms["h"]):
                 nested = dict(page.terms(h, "type"))
@@ -553,8 +600,8 @@ example (abbreviation abbrev₁ αabbrev abbrev? abbrev! : Count) : Count :=
             # The same term at the top level still has its own nested tooltip.
             self.assertIn("data-lean-type-hints", terms["β"])
 
-            for _ in range(2):
-                page, _, log = build("-a", "--hover-depth", "-1")
+            for flags in (("-a2",), ("-a", "--hover-depth", "-1")):
+                page, _, log = build(*flags)
                 state = page.steps[2]
                 self.assertIn("𝒜 β : Prop", state["data-lean-goals"])
                 self.assertIn("n : Nat := ", state["data-lean-goals"])
@@ -579,7 +626,8 @@ example (abbreviation abbrev₁ αabbrev abbrev? abbrev! : Count) : Count :=
             self.assertFalse(page.steps)
             self.assertIn("This graph uses Lean's elaborated types",
                           (base / "out/html/dependencies.html").read_text())
-            _, html, _ = build("-a")
+            _, html, log = build("-a1")
+            self.assertIn("reused Lean analysis for 1/1 files", log)
             self.assertEqual(default, html)
 
     @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")

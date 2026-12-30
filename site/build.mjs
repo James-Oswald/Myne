@@ -68,9 +68,11 @@ function homepage() {
   const doc = escape(comment).replace(/^@\w+/gm, '<b>$&</b>');
   const code = escape(source.slice(comment.length).trimEnd())
     .replace(/\b(theorem|by)\b/g, '<span class="kw">$&</span>');
-  const hint = output.includes('data-lean-goal-hints')
-    ? 'In the web output, hover over <code>h</code>, then over <code>∧</code> in its type. Open the arrow after <code>intro h</code> to see the goal.'
-    : 'The doc comment becomes the statement and proof above the Lean code.';
+  let hint = 'The doc comment becomes the statement and proof above the Lean code.';
+  if (output.includes('data-lean-goal-hints')) {
+    hint = 'Open the arrow after <code>intro h</code> to see the goal. Hover over <code>h</code> to see its type.';
+    if (output.includes('data-lean-type-hints')) hint += ' Then hover over <code>∧</code> in the type.';
+  }
   return read('site/home.html')
     .replace('<!-- source -->', () => `<span class="doc-comment">${doc}</span>${code}`)
     .replace('<!-- output -->', () => output.replaceAll('data-lean-def="index.html#', 'data-lean-def="#'))

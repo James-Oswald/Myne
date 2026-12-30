@@ -324,8 +324,8 @@ static const Option options[] = {
     {'H', "--lean-hover", NULL, "Show Lean hovers and tactic goals in HTML."},
     {'r', "--hover-depth", "N", "Set hover levels (default 1, 0 off, -1 fully recursive)."},
     {'d', "--elaborated-deps", NULL, "Use Lean to compute dependency edges."},
-    {'a', "--lean-analysis", NULL, "Enable main text hovers and whole-document Lean dependencies."},
-    {'A', "--full-analysis", NULL, "Enable -a plus experimental LaTeX formula hovers."},
+    {'a', "--lean-analysis", NULL, "Same as -a1. Choose a level with -aN or --lean-analysis=N."},
+    {'A', "--full-analysis", NULL, "Same as -a3."},
     {'j', "--lean-workers", "N", "Use 1 or 2 Lean workers (default 2)."},
     {'n', "--no-cache", NULL, "Skip Lean analysis cache reads and writes."},
     {'h', "--help", NULL, "Print this help and exit."},
@@ -351,6 +351,11 @@ static void usage(void) {
                  opt->name ? opt->name : "", opt->value ? " " : "", opt->value ? opt->value : "");
         printf("  %-24s%s\n", label, opt->help);
     }
+    puts("\nLean analysis levels (HTML)\n"
+         "  -a0  Read source text only (default).\n"
+         "  -a1  Use Lean for dependencies, proof states and one level of hovers.\n"
+         "  -a2  Add recursive hovers in the main text.\n"
+         "  -a3  Include appendices and experimental LaTeX formula hovers too.");
 }
 
 int main(int argc, char **argv) {
@@ -363,7 +368,8 @@ int main(int argc, char **argv) {
         }
     }
     int watch = 0, serve = 0, explicit_config = 0, pdf = 0;
-    int hover = 0, deps = 0, formulas = 0;
+    int level = -1, hover = 0, deps = 0;
+    int depth_given = 0, hover_depth = 1;
     char *input_arg = ".", *format_arg = NULL, *output_arg = NULL, *style_arg = NULL;
     format = xstrdup("html");
     style = xstrdup("plain");
@@ -371,7 +377,11 @@ int main(int argc, char **argv) {
     snprintf(output, sizeof(output), "out");
     snprintf(config_path, sizeof(config_path), "myne.toml");
     for (int i = 1; i < argc; i++) {
-        const Option *opt = find_option(argv[i]);
+        const char *arg = argv[i], *level_arg = NULL;
+        if (!strncmp(arg, "-a", 2) && arg[2]) level_arg = arg + 2;
+        else if (!strncmp(arg, "--lean-analysis=", strlen("--lean-analysis=")))
+            level_arg = arg + strlen("--lean-analysis=");
+        const Option *opt = find_option(level_arg ? "-a" : arg);
         if (!opt || (opt->value && i + 1 == argc)) {
             usage();
             die("unknown or incomplete option %s", argv[i]);
@@ -399,13 +409,17 @@ int main(int argc, char **argv) {
                 die("--hover-depth must be -1 or a nonnegative integer");
                 return 1;
             }
-            lean_hover_depth = (int)depth;
-            hover = 1;
+            hover_depth = (int)depth;
+            depth_given = 1;
             break;
         }
         case 'd': deps = 1; break;
-        case 'a': hover = deps = 1; break;
-        case 'A': hover = deps = formulas = 1; break;
+        case 'a':
+            if (!level_arg && i + 1 < argc && argv[i + 1][0] != '-') level_arg = argv[++i];
+            level = level_arg ? parse_analysis_level(level_arg, opt->name) : 1;
+            if (failed) return 1;
+            break;
+        case 'A': level = 3; break;
         case 'n': lean_cache_enabled = 0; break;
         case 'p': {
             char *end;
@@ -470,9 +484,18 @@ int main(int argc, char **argv) {
     if (!input_is_dir) root = input_arg;
     if (format_arg) format = format_arg;
     if (style_arg) style = style_arg;
-    if (hover) lean_hover_enabled = lean_hover_depth != 0;
-    if (deps) elaborated_dependency_graph = 1;
-    if (formulas) formula_hover_enabled = 1;
+    int preset = level >= 0 ? level : web_analysis_level;
+    if (preset >= 0) {
+        lean_hover_enabled = elaborated_dependency_graph = preset > 0;
+        lean_hover_depth = preset >= 2 ? -1 : 1;
+        if (preset == 3) appendix_hover_enabled = formula_hover_enabled = 1;
+    }
+    /* An explicit -a0 guarantees a source-only preview, even with other flags. */
+    if (level != 0) {
+        if (depth_given) lean_hover_depth = hover_depth;
+        if (hover || depth_given) lean_hover_enabled = lean_hover_depth != 0;
+        if (deps) elaborated_dependency_graph = 1;
+    }
     if (output_arg) {
         snprintf(output, sizeof(output), "%s", output_arg);
 #ifdef _WIN32

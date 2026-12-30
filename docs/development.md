@@ -23,6 +23,17 @@ rules. Check the test summary for skips.
 [CI](../.github/workflows/build-action-pdf.yml) also tests the build action's
 PDF links. Run `make pdfs` to build the example documents locally.
 
+## Choose a level for new Lean features
+
+Keep [analysis levels](analysis.md#choose-the-analysis-mode) predictable as
+features are added. Level 0 should give immediate feedback while writing,
+with no Lean or Lake startup. Keep level 1 useful for frequent rebuilds by
+sharing one elaboration per file and limiting hovers to one level. Reserve
+recursive work for level 2 and coverage of appendix proofs for level 3.
+Both the cost of a cold build and the work repeated after an edit matter.
+Use these goals to decide where a feature belongs. Build times depend on
+the document, toolchain and cache.
+
 ## Preview the documentation site
 
 Install Node.js 20 or newer, TeX Live and `latexmk`. From the repository root, run

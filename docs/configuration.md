@@ -11,7 +11,7 @@ for the full list. In the repository, use `./bin/myne` in place of `myne`.
 ```sh
 ./bin/myne -i examples/showcase -f html -S -p 8080
 ./bin/myne -i examples/showcase -f both -P
-./bin/myne -i examples/basic -f html -a -j 1
+./bin/myne -i examples/basic -f html -a1 -j 1
 ```
 
 | Option | Effect |
@@ -26,10 +26,11 @@ for the full list. In the repository, use `./bin/myne` in place of `myne`.
 | `-S`, `--serve` | Watch, serve HTML on localhost and refresh the browser. Requires `html` or `both`. |
 | `-p N`, `--port N` | Prefer this port (1–65535). The default is 8000. |
 | `-H`, `--lean-hover` | Show Lean expressions, inferred types, declaration comments and tactic goals in HTML. |
-| `-r N`, `--hover-depth N` | Set [hover depth](analysis.md#hover-depth). Use `0` to disable hovers, `1` for a single tooltip (the default when enabled), `2` for two levels or `-1` for full recursion. |
+| `-r N`, `--hover-depth N` | Override [hover depth](analysis.md#hover-depth). Use `0` to disable hovers, a positive number to limit tooltip levels or `-1` for full recursion. |
 | `-d`, `--elaborated-deps` | Use Lean to find dependency edges. |
-| `-a`, `--lean-analysis` | Enable Lean code hovers, proof states and elaborated dependencies in one pass. |
-| `-A`, `--full-analysis` | Add [LaTeX formula hovers](analysis.md#experimental-formula-hovers) to everything in `-a`. |
+| `-aN`, `--lean-analysis=N` | Choose an [analysis level](analysis.md#choose-the-analysis-mode). Use `-a0` for source only, `-a1` for one hover level with Lean dependencies, `-a2` for recursive hovers or `-a3` to include appendices and formula hovers. |
+| `-a`, `--lean-analysis` | Same as `-a1`. |
+| `-A`, `--full-analysis` | Same as `-a3`. |
 | `-j N`, `--lean-workers N` | Limit concurrent Lean processes to 1 or 2 (default 2). |
 | `-n`, `--no-cache` | Bypass analysis cache reads and writes, including rebuilds. |
 | `-h`, `--help` | Print usage and exit. |
@@ -75,6 +76,7 @@ Set these under `[web]`.
 | `tableOfContents` | `true` | List top-level pages on the title page and immediate children on parent pages. |
 | `darkModeToggle` | `true` | Show the theme switch. The browser remembers the reader's choice across pages. |
 | `showHumanReview` | `true` | Show [review badges](human-review.md) where statuses are recorded. |
+| `analysisLevel` | unset | Select [level 0, 1, 2 or 3](analysis.md#choose-the-analysis-mode) for the project. When set, this replaces `leanHover` and `dependencyGraph`. A command-line level takes precedence. |
 | `dependencyGraph` | `"basic"` | Match names in text or use `"elaborated"` for [Lean analysis](analysis.md). |
 | `dependencyGraphLabels` | `"name"` | Use `"name"` to prefer `@name` for [node labels](analysis.md#read-a-dependency-graph) or `"lean"` to show Lean names for every node. |
 | `leanHover` | `false` | Run Lean for code hovers and proof states, like `-H`. |

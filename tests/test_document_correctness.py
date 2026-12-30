@@ -23,6 +23,8 @@ class DocumentCorrectnessTests(unittest.TestCase):
             self.assertIn("-S, --serve", short_help.stdout)
             self.assertIn("-a, --lean-analysis", short_help.stdout)
             self.assertIn("-A, --full-analysis", short_help.stdout)
+            for level in range(4):
+                self.assertIn(f"-a{level}", short_help.stdout)
 
     def test_short_and_long_config_allow_manifest_overrides(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -46,6 +48,31 @@ class DocumentCorrectnessTests(unittest.TestCase):
                     self.assertIn("unknown or incomplete option " + flag, result.stderr)
             self.assertIn("invalid port", run("-p", "0", cwd=base).stderr)
             self.assertIn("must be 1 or 2", run("-j", "3", cwd=base).stderr)
+            for flag in ("-a4", "-a-1", "-a10", "-a2x", "--lean-analysis=", "--lean-analysis=full"):
+                with self.subTest(flag=flag):
+                    self.assertIn("--lean-analysis must be 0, 1, 2 or 3", run(flag, cwd=base).stderr)
+
+    def test_source_only_level_overrides_project_analysis(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base / "main.lean").write_text("/-- Draft. -/\ntheorem draft : True := missingProof\n")
+            config = base / "myne.toml"
+            manifest = ('root = "main.lean"\n[web]\nleanHover = true\nformulaHover = true\n'
+                        'dependencyGraph = "elaborated"\n')
+            for level, flags in ((0, ()), (3, ("-a0",)), (1, ("-H", "-a0", "-d", "-r", "2")),
+                                 (2, ("-A", "--lean-analysis=0"))):
+                with self.subTest(level=level, flags=flags):
+                    config.write_text(manifest + f"analysisLevel = {level}\n")
+                    result = run(*flags, cwd=base)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertNotIn("Lean analysis", result.stderr)
+                    self.assertFalse((base / "out/.myne-analysis").exists())
+                    html = base / "out/html"
+                    self.assertNotIn("data-lean-", (html / "index.html").read_text())
+                    self.assertNotIn("This graph uses Lean's elaborated types",
+                                     (html / "dependencies.html").read_text())
+            config.write_text(manifest + "analysisLevel = 4\n")
+            self.assertIn("analysisLevel must be 0, 1, 2 or 3", run(cwd=base).stderr)
 
     def test_manifest_comments_and_quoted_hashes(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

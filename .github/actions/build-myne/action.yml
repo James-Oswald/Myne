@@ -29,7 +29,7 @@ inputs:
     required: false
     default: 'false'
   lean-analysis:
-    description: Enable Lean hover and elaborated dependencies together.
+    description: Select a Lean analysis level (0–3). True selects level 1 and false keeps the project settings.
     required: false
     default: 'false'
   upload-pages-artifact:
@@ -125,9 +125,12 @@ runs:
         if [[ "$LEAN_HOVER" == true ]]; then
           extra_args+=(--lean-hover)
         fi
-        if [[ "$LEAN_ANALYSIS" == true ]]; then
-          extra_args+=(--lean-analysis)
-        fi
+        case "$LEAN_ANALYSIS" in
+          false|'') ;;
+          true) extra_args+=(--lean-analysis) ;;
+          [0-3]) extra_args+=("--lean-analysis=$LEAN_ANALYSIS") ;;
+          *) echo "lean-analysis must be true, false, 0, 1, 2 or 3" >&2; exit 1 ;;
+        esac
 
         "$MYNE_SOURCE/bin/myne" \
           -i "$project_dir" \
