@@ -1134,6 +1134,25 @@ for (const platform of ['Win32', 'MacIntel']) {
             )
             self.assertIn("<ol><li>First </li><li>Second </li></ol>", html)
 
+    def test_footnote_numbers_match_in_text_margin_and_mobile_list(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base / "main.tex").write_text(
+                r"\section{First}A\footnote{One.} B\footnote{Two.}" "\n"
+                r"\section{Next}C\footnote{See \emph{three}.}" "\n"
+            )
+            result = run("-i", "main.tex", "-f", "html", cwd=base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            html = base / "out/html"
+            first = (html / "section-001.html").read_text()
+            next_page = (html / "section-002.html").read_text()
+            for page, number, text in [
+                (first, 1, "One."), (first, 2, "Two."), (next_page, 3, "See <em>three</em>."),
+            ]:
+                marker = f"<sup class=notemark>{number}</sup>"
+                self.assertIn(f"{marker}<span class=sidenote>{marker} {text}</span>", page)
+                self.assertIn(f'<li value="{number}">{text}</li>', page)
+
     def test_web_references_have_inline_numbers_math_and_title_links(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)

@@ -1066,14 +1066,18 @@ static void render_inline(Buf *b, const char *s, size_t n, int depth, InlineMode
             } else if (has && (!strcmp(cmd, "cite") || !strcmp(cmd, "citet"))) {
                 cite_group_html(b, arg, !strcmp(cmd, "citet"));
             } else if (has && !strcmp(cmd, "footnote")) {
-                char tmp[32];
-                snprintf(tmp, sizeof(tmp), "%d", ++nfoot);
-                add(b, "<sup class=notemark>");
-                add(b, tmp);
-                add(b, "</sup><span class=sidenote>");
+                int number = ++nfoot;
+                char marker[64], item[32];
+                snprintf(marker, sizeof(marker), "<sup class=notemark>%d</sup>", number);
+                add(b, marker);
+                add(b, "<span class=sidenote>");
+                add(b, marker);
+                ch(b, ' ');
                 inline_html(b, arg, strlen(arg), depth + 1);
                 add(b, "</span>");
-                add(&pages[current].notes, "<li>");
+                /* Each page has its own list, shared with citation notes. */
+                snprintf(item, sizeof(item), "<li value=\"%d\">", number);
+                add(&pages[current].notes, item);
                 inline_html(&pages[current].notes, arg, strlen(arg), depth + 1);
                 add(&pages[current].notes, "</li>");
             } else if (has && !strcmp(cmd, "begin") &&

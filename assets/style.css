@@ -142,7 +142,16 @@ a { color: #295c9a; }
 
 main { max-width: 56rem; margin: 0 auto; padding: 3rem 2rem 6rem; }
 @media (min-width: 1101px) {
-    main { margin-left: max(15rem, calc((100vw - 41rem) / 2)); margin-right: 2rem; }
+    main {
+        --centered-left: calc((100vw - 41rem) / 2);
+        margin-left: max(15rem, var(--centered-left));
+        margin-right: 2rem;
+    }
+    /* Shift the column left before narrowing it to fit the margin notes. */
+    main:has(.sidenote) {
+        margin-left: clamp(15rem, 100% - 56rem - 15rem, var(--centered-left));
+        margin-right: 15rem;
+    }
 }
 h1, h2, h3, h4, h5, h6 { line-height: 1.2; margin-bottom: 0.5em; }
 h1 { font-size: 2.5rem; }
