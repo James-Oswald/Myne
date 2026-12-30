@@ -440,6 +440,7 @@ void clear_project(void) {
     for (int i = 0; i < nfiles; i++) {
         free(files[i].rel);
         free(files[i].data);
+        free(files[i].hover_ranges.s);
         free(files[i].captures);
         free(files[i].tex);
         free(files[i].appendix_tex);
@@ -668,6 +669,10 @@ void load_config(const char *path) {
         } else if (!strcmp(key, "leanHover")) {
             if (!config_bool(value, &lean_hover_enabled)) {
                 die("leanHover must be true or false");
+            }
+        } else if (!strcmp(key, "appendixHover")) {
+            if (!config_bool(value, &appendix_hover_enabled)) {
+                die("appendixHover must be true or false");
             }
         } else if (!strcmp(key, "formulaHover")) {
             if (!config_bool(value, &formula_hover_enabled)) {

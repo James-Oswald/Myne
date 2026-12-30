@@ -286,6 +286,18 @@ static Hash source_key(Hash env, int file, const char *mode) {
     return mix_string(mix_string(mix_string(env, files[file].rel), mode), files[file].data);
 }
 
+static const char *analysis_mode(int file, int with_deps) {
+    if (!files[file].hover_ranges.n) return "deps";
+    return with_deps ? "both" : "hover";
+}
+
+/* An including chapter can change the visible ranges without editing the file.
+ * Dependency records cover the whole file regardless of that selection. */
+static Hash hover_key(int file) {
+    Buf *ranges = &files[file].hover_ranges;
+    return mix(HASH_INIT, ranges->s, ranges->n);
+}
+
 static char *entry_path(const char *dir, int file, const char *mode) {
     Hash id = mix_string(mix_string(HASH_INIT, files[file].rel), mode);
     char name[32];
@@ -297,15 +309,15 @@ static char *entry_path(const char *dir, int file, const char *mode) {
 static int restore(const char *path, Hash key, int file, int *imports_changed) {
     char *entry = read_all(path);
     if (!entry) return 0;
-    Hash previous, signature;
+    Hash previous, signature, ranges;
     char *records = strchr(entry, '\n');
     int hit = 0;
-    if (records && sscanf(entry, "MYNE2 %llx %llx", &previous, &signature) == 2) {
+    if (records && sscanf(entry, "MYNE3 %llx %llx %llx", &previous, &signature, &ranges) == 3) {
         records++;
         if (records_signature(records, NULL) != signature) *imports_changed = 1;
-        else if (previous == key) {
+        else if (previous == key && (!files[file].hover_ranges.n || ranges == hover_key(file))) {
             dependency_parse_lean_output(records, file);
-            if (lean_hover_enabled) lean_hover_sort(file);
+            if (files[file].hover_ranges.n) lean_hover_sort(file);
             hit = 1;
         }
     }
@@ -313,11 +325,11 @@ static int restore(const char *path, Hash key, int file, int *imports_changed) {
     return hit;
 }
 
-static void save_entry(LeanWorker *w, const char *path, Hash key, char *records) {
+static void save_entry(LeanWorker *w, const char *path, Hash key, int file, char *records) {
     char header[80], suffix[48];
     size_t prefix;
     Hash signature = records_signature(records, &prefix);
-    snprintf(header, sizeof(header), "MYNE2 %016llx %016llx\n", key, signature);
+    snprintf(header, sizeof(header), "MYNE3 %016llx %016llx %016llx\n", key, signature, hover_key(file));
     /* The worker retains only its last imported environment. Check its inputs
      * independently of the disk cache, even if that entry is later removed. */
     free(w->inputs);
@@ -375,7 +387,7 @@ typedef struct {
 typedef struct {
     pthread_mutex_t lock;
     const int *misses;
-    const char *mode;
+    int with_deps;
     char **paths;
     Hash env;
     int count, next, done, parsed, bad, cacheable, redraw;
@@ -441,10 +453,11 @@ static char *analyze_one(AnalysisBatch *b, LeanWorker *w, int file) {
     unlink(records);
     if (!write_all(path, original, strlen(original)) &&
         !write_all(snapshot, files[file].data, strlen(files[file].data)) &&
-        fprintf(w->requests, "%s%s%s%s\n", b->cacheable ? "" : "no-cache ",
+        fprintf(w->requests, "%s%s%s%s%s\n", b->cacheable ? "" : "no-cache ",
                 lean_incremental && b->cacheable && w == &primary ? "watch " : "",
                 lean_workers == 2 && b->count == 1 ? "parallel " : "",
-                b->mode) >= 0 && !fflush(w->requests)) {
+                files[file].hover_ranges.s ? files[file].hover_ranges.s : "",
+                analysis_mode(file, b->with_deps)) >= 0 && !fflush(w->requests)) {
         char line[256];
         while (fgets(line, sizeof(line), w->replies)) {
             line[strcspn(line, "\r\n")] = 0;
@@ -478,12 +491,13 @@ static char *analyze_one(AnalysisBatch *b, LeanWorker *w, int file) {
 static void accept_records(AnalysisBatch *b, LeanWorker *w, int index, char *records) {
     int file = b->misses[index];
     if (b->cacheable)
-        save_entry(w, b->paths[file], source_key(b->env, file, b->mode), records);
+        save_entry(w, b->paths[file], source_key(b->env, file, analysis_mode(file, b->with_deps)),
+                   file, records);
     b->records[index] = records;
     while (b->parsed < b->count && b->records[b->parsed]) {
         int i = b->parsed++, f = b->misses[i];
         dependency_parse_lean_output(b->records[i], f);
-        if (lean_hover_enabled) lean_hover_sort(f);
+        if (files[f].hover_ranges.n) lean_hover_sort(f);
         free(b->records[i]);
         b->records[i] = NULL;
     }
@@ -505,10 +519,10 @@ static void *run_lane(void *arg) {
     return NULL;
 }
 
-static void analyze_misses(const int *misses, int count, const char *mode, int cacheable,
+static void analyze_misses(const int *misses, int count, int with_deps, int cacheable,
                            char **paths, char *lake, Hash env) {
     AnalysisBatch batch = {.lock = PTHREAD_MUTEX_INITIALIZER, .misses = misses, .count = count,
-                           .mode = mode, .cacheable = cacheable, .paths = paths, .env = env,
+                           .with_deps = with_deps, .cacheable = cacheable, .paths = paths, .env = env,
                            .bad = -1, .redraw = can_redraw_progress(), .start = analysis_time()};
     analysis_progress(&batch, NULL);
     char *manifest = lake ? join(lake, "lake-manifest.json") : NULL;
@@ -553,9 +567,9 @@ finish:
 }
 
 void lean_analyze_files(const int *queue, int total, int with_deps) {
-    const char *mode = !lean_hover_enabled ? "deps" : with_deps ? "both" : "hover";
-    char *lake = NULL, *dir = join(output, ".myne-analysis");
     clear_stamps();
+    if (!total) return;
+    char *lake = NULL, *dir = join(output, ".myne-analysis");
     Hash env = environment_key(&lake);
     char *paths[MAX_FILES] = {0};
     int misses[MAX_FILES], count = 0, changed = 0;
@@ -564,6 +578,7 @@ void lean_analyze_files(const int *queue, int total, int with_deps) {
     for (int i = 0; i < total; i++) {
         int file = queue[i];
         if (!cacheable) { misses[count++] = file; continue; }
+        const char *mode = analysis_mode(file, with_deps);
         paths[file] = entry_path(dir, file, mode);
         if (restore(paths[file], source_key(env, file, mode), file, &changed)) continue;
         if (strcmp(mode, "both")) {
@@ -578,7 +593,7 @@ void lean_analyze_files(const int *queue, int total, int with_deps) {
         (primary.inputs && records_signature(primary.inputs, NULL) != primary.input_signature)))
         stop_worker(&primary);
     if (count != total) fprintf(stderr, "myne: reused Lean analysis for %d/%d files\n", total - count, total);
-    if (count) analyze_misses(misses, count, mode, cacheable, paths, lake, env);
+    if (count) analyze_misses(misses, count, with_deps, cacheable, paths, lake, env);
     for (int i = 0; i < total; i++) free(paths[queue[i]]);
     free(lake); free(dir);
 }

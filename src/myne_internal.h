@@ -89,6 +89,7 @@ typedef struct {
 
 typedef struct {
     char *rel, *data, *tex, *appendix_tex;
+    Buf hover_ranges;
     LeanCapture *captures;
     size_t ncaptures;
     int lean, state, has_boxes, for_tex;
@@ -100,7 +101,7 @@ typedef struct {
     char *s;
     char *doc_name, *doc_nl, *doc_formula;
     char *label;
-    int file, capture, declaration_kind;
+    int file, capture, declaration_kind, hover, page;
     char *capture_body;
     size_t first_line, last_line;
     size_t source_offset;
@@ -153,7 +154,7 @@ extern LeanDependencyDecl *lean_dependency_decls;
 extern int nlean_dependency_decls, lean_dependency_cap;
 extern unsigned char *dependency_edge_cache;
 extern int dependency_edge_width, elaborated_dependency_graph;
-extern int lean_hover_enabled, formula_hover_enabled;
+extern int lean_hover_enabled, formula_hover_enabled, appendix_hover_enabled;
 extern int lean_cache_enabled, lean_workers, lean_incremental;
 extern Bib bibs[MAX_BIB];
 extern int nbibs, ncites;

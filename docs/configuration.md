@@ -77,6 +77,7 @@ Set these under `[web]`.
 | `dependencyGraph` | `"basic"` | Match names in text or use `"elaborated"` for [Lean analysis](analysis.md). |
 | `dependencyGraphLabels` | `"name"` | Use `"name"` to prefer `@name` for [node labels](analysis.md#read-a-dependency-graph) or `"lean"` to show Lean names for every node. |
 | `leanHover` | `false` | Run Lean for code hovers and proof states, like `-H`. |
+| `appendixHover` | `false` | Include [appendices](analysis.md#choose-the-analysis-mode) when generating hovers and proof states. This setting alone never starts Lean. |
 | `formulaHover` | `false` | Add experimental hovers to rendered LaTeX when Lean code hovers are enabled. This setting alone never starts Lean. |
 
 ## Reference options

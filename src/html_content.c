@@ -1506,7 +1506,7 @@ static void code_html(const char *s, int segment) {
     Buf *b = &pages[current].body;
     add(b, "<pre class=\"lean-code\"><code");
     size_t n = strlen(s);
-    if (lean_hover_enabled && segs[segment].file >= 0) {
+    if (segs[segment].hover) {
         hover.file = segs[segment].file;
         hover.origin = segs[segment].source_offset + (size_t)(s - untrimmed);
         hover.end = hover.origin + n;
@@ -1768,6 +1768,14 @@ int render_html_document(void) {
                     add(&caption, number.s);
                 }
                 segs[i].doc_name = caption.s;
+            }
+            if (lean_hover_enabled && !segs[i].hover) {
+                /* Main-text hovers can still link to this block without binder hints. */
+                char anchor[80];
+                segs[i].page = current;
+                snprintf(anchor, sizeof(anchor),
+                         "<span class=declaration-anchor id=\"lean-block-%d\"></span>", i);
+                add(&pages[current].body, anchor);
             }
             add(&pages[current].body, "<div class=\"lean-block ");
             addn(&pages[current].body, kind, kind_len);

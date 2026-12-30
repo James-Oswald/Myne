@@ -141,6 +141,116 @@ example (abbreviation abbrev₁ αabbrev abbrev? abbrev! : Count) : Count :=
             self.assertIn("2/2 files (100%)", deps.stderr)
             self.assertNotIn("Lean hovers [", deps.stderr)
 
+    def test_appendix_only_hover_build_skips_lean(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            config = base / "myne.toml"
+            manifest = 'root = "Main.lean"\n[web]\n'
+            (base / "Main.lean").write_text(
+                "--myne:appendix_start Details\n"
+                "/-- Example. -/\ntheorem extra : True := missingProof\n"
+                "--myne:appendix_end\n"
+            )
+            for settings, flags in [("", ["-H"]), ("appendixHover = true", [])]:
+                config.write_text(manifest + settings)
+                result = run(*flags, cwd=base)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("Lean analysis", result.stderr)
+                self.assertFalse((base / "out/.myne-analysis").exists())
+            config.write_text(manifest + 'appendixHover = "sometimes"\n')
+            self.assertIn("appendixHover must be true or false", run(cwd=base).stderr)
+
+    @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
+    def test_appendix_files_use_dependency_analysis_without_hovers(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base / "myne.toml").write_text('root = "book.tex"\n')
+            (base / "book.tex").write_text(
+                "\\chapter{Appendix A. Constructions}\n\\input{Machines.lean}\n"
+                "\\chapter{Results}\n% \\appendix\n\\input{Main.lean}\n"
+                "\\appendix\n\\chapter{Proofs}\n\\input{Proofs.lean}\n"
+            )
+            for name in ("Machines", "Main", "Proofs"):
+                (base / f"{name}.lean").write_text(
+                    f"/-! \\section{{{name}}} -/\n"
+                    f"/-- A result. -/\ntheorem proof{name} : True := by trivial\n"
+                )
+            html = base / "out/html"
+            result = run("-a", cwd=base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("3/3 files (100%)", result.stderr)
+            self.assertNotIn("cannot resolve", result.stderr)
+            graph = (html / "dependencies.html").read_text()
+            sections = sorted(html.glob("section-*.html"))
+            self.assertEqual(len(sections), 3)
+            for path, name in zip(sections, ("Machines", "Main", "Proofs")):
+                page = path.read_text()
+                self.assertIn(f"proof{name}", graph)
+                self.assertIn(f"proof{name}", page)
+                self.assertEqual("data-lean-type" in page, name == "Main")
+                self.assertEqual("data-lean-goals" in page, name == "Main")
+                self.assertEqual(bool(re.search(rf"Lean hovers .*: {name}\.lean", result.stderr)),
+                                 name == "Main")
+
+            result = run("-H", "-n", cwd=base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("0/1 files (0%): Main.lean", result.stderr)
+            self.assertNotIn("Machines.lean", result.stderr)
+            self.assertNotIn("Proofs.lean", result.stderr)
+
+    @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
+    def test_appendix_hover_ranges_and_cache_in_a_mixed_file(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            config = base / "myne.toml"
+            manifest = 'root = "Main.lean"\n[web]\n'
+            config.write_text(manifest)
+            source = (
+                "/-- Main result. -/\ntheorem first (α : Prop) (h : α) : α := by exact h\n"
+                "--myne:appendix_start Details\n"
+                "/-- Supplement. -/\ntheorem extra : True := by exact first True trivial\n"
+                "--myne:appendix_end\n"
+                "/-- Back in the text. -/\ntheorem last : True := by exact extra\n"
+            )
+            (base / "Main.lean").write_bytes(source.replace("\n", "\r\n").encode())
+            html = base / "out/html"
+
+            def build(*flags):
+                result = run(*flags, cwd=base)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                main = (html / "index.html").read_text()
+                blocks = re.findall(r'<pre class="lean-code">(.*?)</pre>', main, re.S)
+                self.assertEqual(len(blocks), 2)
+                for block in blocks:
+                    self.assertIn("data-lean-goals", block)
+                appendix = (html / "section-002.html").read_text()
+                self.assertIn("extra", appendix)
+                link = re.search(r'data-lean-def="section-002.html#([^"]+)"[^>]*>extra</span>', main)
+                self.assertIsNotNone(link)
+                self.assertIn(f'id="{link[1]}"', appendix)
+                return result.stderr, appendix
+
+            log, appendix = build("-a")
+            self.assertNotIn("data-lean-", appendix)
+            graph = (html / "dependencies.html").read_text()
+            self.assertIn('data-from="0" data-to="2"', graph)
+            self.assertIn('data-from="2" data-to="1"', graph)
+            cached, appendix = build("-A")
+            self.assertIn("reused Lean analysis for 1/1 files", cached)
+            self.assertNotIn("data-lean-", appendix)
+
+            config.write_text(manifest + "appendixHover = true\n")
+            full, appendix = build("-a")
+            self.assertIn("data-lean-goals", appendix)
+
+            def targets(output):
+                return int(re.search(r"0/(\d+) targets", output)[1])
+
+            self.assertLess(targets(log), targets(full))
+            config.write_text(manifest)
+            _, appendix = build("-a")
+            self.assertNotIn("data-lean-", appendix)
+
     @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
     def test_recursive_hover_reuses_polymorphic_projections(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

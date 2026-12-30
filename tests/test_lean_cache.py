@@ -236,6 +236,21 @@ class LeanCacheTests(unittest.TestCase):
             self.analysis()
             self.assertIn('href="https://example.org/other/', (html / "section-001.html").read_text())
 
+        # Even a dependencies-only appendix supplies the module name needed for
+        # capture documentation and links from the main text.
+        (self.root / "doc.tex").write_text(
+            "\\section{Uses}\n\\input{A.lean}\n\\appendix\n\\input{Shared.lean}\n"
+        )
+        log = self.analysis("-n")
+        self.assertNotRegex(log, r"Lean hovers .*: Shared\.lean")
+        uses = (html / "section-001.html").read_text()
+        self.assertIn('<strong class=lean-doc-title>Arithmetic</strong>Shared numbers.', uses)
+        link = re.search(r'data-lean-def="([^"#]+)#([^"]+)"[^>]*>grouped</span>', uses)
+        self.assertIsNotNone(link)
+        appendix = (html / link[1]).read_text()
+        self.assertIn(f'id="{link[2]}"', appendix)
+        self.assertNotIn("data-lean-type", appendix)
+
     def test_imported_class_links_use_lake_source_root(self):
         (self.root / "lakefile.toml").write_text(
             'name = "Fixture"\n[[lean_lib]]\nname = "Shared"\nsrcDir = "src"\n'

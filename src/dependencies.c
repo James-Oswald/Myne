@@ -159,7 +159,8 @@ void dependency_parse_lean_output(char *output_text, int file) {
     char *save = NULL;
     for (char *line = strtok_r(output_text, "\n", &save); line;
          line = strtok_r(NULL, "\n", &save)) {
-        if (lean_hover_enabled && !strncmp(line, "MYNE_HOVER\t", 11)) {
+        if ((files[file].hover_ranges.n && !strncmp(line, "MYNE_HOVER\t", 11)) ||
+            (lean_hover_enabled && !strncmp(line, "MYNE_MODULE\t", 12))) {
             lean_hover_parse_line(line, file);
         } else if (elaborated_dependency_graph && !strncmp(line, "MYNE_DECL\t", 10)) {
             dependency_decl(line + 10, file, 1);
@@ -244,15 +245,11 @@ static void dependency_add_fallback_edges(void) {
 void dependency_elaborate(void) {
     if (failed) return;
     int with_deps = elaborated_dependency_graph && ndependency_nodes;
-    unsigned char rendered[MAX_FILES] = {0};
-    for (int i = 0; i < nsegs; i++) {
-        if (segs[i].kind == SEG_CODE && segs[i].file >= 0) rendered[segs[i].file] = 1;
-    }
     int queue[MAX_FILES], total = 0;
     for (int file = 0; file < nfiles; file++) {
-        if (files[file].lean && (with_deps || rendered[file])) queue[total++] = file;
+        if (files[file].lean && (with_deps || files[file].hover_ranges.n)) queue[total++] = file;
     }
-    if (total) lean_analyze_files(queue, total, with_deps);
+    lean_analyze_files(queue, total, with_deps);
     if (failed) return;
     if (!with_deps) return;
     int matches[MAX_SEGS], needs_fallback = 0;

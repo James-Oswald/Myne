@@ -395,10 +395,14 @@ private def sameInputs (a b : Array Target) : Bool := Id.run do
 
 -- Use fresh source ranges even on a cache hit. Section variables can point
 -- outside the declaration, so a single byte delta is insufficient.
-private def targetsOf (tree : InfoTree) : IO (Array Target) := do
+private def targetsOf (blocks : Array Syntax.Range) (tree : InfoTree) : IO (Array Target) := do
   let targets ← IO.mkRef #[]
   tree.visitM' (m := IO) (postNode := fun ctx info _ => do
     let some r := hoverRange? info | return
+    -- The source blocks are sorted and disjoint. Filter before pretty-printing
+    -- terms or proof states, including in files that also contain an appendix.
+    let some block := blocks.binSearch r (fun a b => a.stop <= b.start) | return
+    unless block.includes r do return
     targets.modify (·.push (⟨ctx, info, r⟩ : Target)))
   targets.get
 
@@ -413,6 +417,7 @@ private structure SavedFile where
   state : IncrementalState
   mode : String
   header : String
+  blocks : Array Syntax.Range
   commands : Array SavedCommand
 
 private def renderTree (targets : Array Target) (tick : IO Unit) : IO CommandHovers := do
@@ -448,14 +453,17 @@ private def renderMissing (targets : Array (Array Target)) (jobs : Array Nat)
   return parts
 
 private def writeHovers (out : IO.FS.Handle) (reply : IO.FS.Stream)
-    (state : IncrementalState) (prev : Option SavedFile) (watch parallel : Bool) :
+    (state : IncrementalState) (blocks : Array Syntax.Range) (prev : Option SavedFile)
+    (watch parallel : Bool) :
     IO (Array SavedCommand) := do
   let trees := state.commandState.infoState.trees.toArray
   let old := prev.map (·.state.commandState.infoState.trees.toArray) |>.getD #[]
   let proof := prev.bind fun p => do
     guard (old.size == trees.size && trees.size == state.commands.size)
     changedProof? p.state state
-  let targets ← trees.mapM targetsOf
+  let oldBlocks := prev.map (·.blocks) |>.getD #[]
+  let sameBlocks := blocks == oldBlocks
+  let targets ← trees.mapM (targetsOf blocks)
   let mut parts := #[]
   let mut jobs := #[]
   let mut total := 0
@@ -465,10 +473,14 @@ private def writeHovers (out : IO.FS.Handle) (reply : IO.FS.Stream)
     let count := targets[i]!.size
     if let some before := old[i]? then
       if let some prior := prev.bind (·.commands[i]?) then
-        let hit ← if unsafe ptrEq before trees[i]! then
-            if i == unchanged && proof.any (i < ·) then unchanged := i + 1
-            pure true
-          else if proof.any (· < i) then sameInputs targets[i]! <$> targetsOf before
+        let hit ← if unsafe ptrEq before trees[i]! then do
+            -- An include can move into an appendix without changing Lean's tree.
+            let same ← if sameBlocks then pure true else do
+              let previous ← targetsOf oldBlocks before
+              pure (previous.map (·.range) == targets[i]!.map (·.range))
+            if same && i == unchanged && proof.any (i < ·) then unchanged := i + 1
+            pure same
+          else if proof.any (· < i) then sameInputs targets[i]! <$> targetsOf oldBlocks before
           else pure false
         if hit then
           reused := reused + count
@@ -562,6 +574,7 @@ private def loadHeader (header : HeaderSyntax) (opts : Options) (messages : Mess
 
 private def analyze (saved : IO.Ref (Option SavedFile)) (watch parallel : Bool)
     (dir : System.FilePath) (reply : IO.FS.Stream) (mode : String) (cacheInputs : Bool)
+    (lines : List (Nat × Nat))
     (pinned : Array String) (last : IO.Ref (Option ImportedHeader)) : IO UInt32 := do
   -- Loading imported parser and elaborator extensions requires the ordinary
   -- Lean frontend initializer setup, including when Init is the only import.
@@ -612,9 +625,13 @@ private def analyze (saved : IO.Ref (Option SavedFile)) (watch parallel : Bool)
       if let some src ← srcPath.findModuleWithExt "lean" mod then
         out.putStrLn s!"MYNE_INPUT\t{cwd / src}"
   let mut hovers := #[]
+  let blocks := lines.toArray.map fun (first, last) =>
+    (⟨inputCtx.fileMap.lineStart first, inputCtx.fileMap.lineStart (last + 1)⟩ : Syntax.Range)
+  let blocks := blocks.qsort (fun a b => a.start < b.start)
+  -- Main-text hovers can refer to declarations in a dependencies-only file.
+  out.putStrLn s!"MYNE_MODULE\t{encode mainModule.toString}"
   if mode != "deps" then
-    out.putStrLn s!"MYNE_HOVER\tmodule\t{encode mainModule.toString}"
-    hovers ← writeHovers out reply state prev watch parallel
+    hovers ← writeHovers out reply state blocks prev watch parallel
   if mode != "hover" then
     let env := state.commandState.env
     -- map₂ contains this module's declarations; map₁ contains its imports.
@@ -623,7 +640,7 @@ private def analyze (saved : IO.Ref (Option SavedFile)) (watch parallel : Bool)
       for dependency in constant.getUsedConstantsAsSet do
         out.putStrLn s!"MYNE_EDGE\t{name}\t{dependency}"
   out.flush
-  if watch && cacheInputs then saved.set (some ⟨state, mode, headerText, hovers⟩)
+  if watch && cacheInputs then saved.set (some ⟨state, mode, headerText, blocks, hovers⟩)
   return 0
 
 -- Only the primary watch worker retains one file and its command snapshots.
@@ -640,6 +657,9 @@ def main (args : List String) : IO UInt32 := do
     let line ← control.getLine
     if line.isEmpty then break
     let fields := line.splitOn " "
+    let lines := fields.filterMap fun field => do
+      let [first, last] := field.splitOn "-" | none
+      return (← first.toNat?, ← last.toNat?)
     let request := fields.getLast!
     let mode := if request.startsWith "both" then "both" else if request.startsWith "deps" then "deps" else "hover"
     let rc ← try
@@ -647,7 +667,7 @@ def main (args : List String) : IO UInt32 := do
       let input := IO.FS.Stream.ofBuffer (← IO.mkRef {})
       IO.withStdin input <| IO.withStdout (← IO.getStderr)
         (analyze saved (fields.contains "watch") (fields.contains "parallel")
-          dir reply mode (!fields.contains "no-cache") pinned last)
+          dir reply mode (!fields.contains "no-cache") lines pinned last)
     catch e =>
       IO.eprintln e
       pure 1

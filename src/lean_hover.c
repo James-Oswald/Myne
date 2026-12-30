@@ -113,12 +113,12 @@ static char *read_field(char **cursor) {
 
 /* These records come from the separate helper output file, not Lean stdout. */
 void lean_hover_parse_line(char *line, int file) {
-    char *data = line + sizeof("MYNE_HOVER\t") - 1;
     HoverFile *entries = &hover_files[file];
-    if (!strncmp(data, "module\t", 7)) {
-        entries->module = decode(data + 7);
+    if (!strncmp(line, "MYNE_MODULE\t", 12)) {
+        entries->module = decode(line + 12);
         return;
     }
+    char *data = line + sizeof("MYNE_HOVER\t") - 1;
     if (!strncmp(data, "doc\t", 4) || !strcmp(data, "local")) {
         HoverDoc doc = {.capture = -1};
         if (*data == 'd') {
@@ -359,10 +359,11 @@ size_t lean_hover_pick(int file, size_t block_end, size_t pos, size_t limit,
 
 /* Resolve locations after all files (including cache hits) have been read.
    A declaration may be used before the book includes its defining chapter. */
-static int capture_for(const HoverDoc *doc) {
+static int box_for(const HoverDoc *doc, int capture) {
+    if (!doc->line) return -1;
     for (int i = 0; i < nsegs; i++) {
         const Segment *box = &segs[i];
-        if (box->kind != SEG_BOX_OPEN || !box->capture ||
+        if (box->kind != SEG_BOX_OPEN || (capture ? !box->capture : box->hover) ||
             doc->line < box->first_line || doc->line > box->last_line)
             continue;
         const char *module = hover_files[box->file].module;
@@ -397,7 +398,7 @@ static void lean_hover_doc_ref(Buf *b, int file, size_t id, int binder) {
     }
     if (!doc->text) {
         if (!doc->line) return;
-        if (doc->capture == -1) doc->capture = capture_for(doc) + 1;
+        if (doc->capture == -1) doc->capture = box_for(doc, 1) + 1;
         if (!doc->capture) return;
     }
     doc->used[current] = 1;
@@ -463,6 +464,16 @@ static const char *destination(HoverDoc *doc) {
                 doc->destination = xstrdup(other->destination);
                 return doc->destination;
             }
+        }
+        int box = box_for(doc, 0);
+        if (box >= 0) {
+            char anchor[64];
+            snprintf(anchor, sizeof(anchor), "#lean-block-%d", box);
+            Buf url = {0};
+            add(&url, pages[segs[box].page].slug);
+            add(&url, anchor);
+            doc->destination = url.s;
+            return doc->destination;
         }
     }
     return NULL;

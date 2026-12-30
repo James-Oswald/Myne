@@ -323,7 +323,7 @@ static const Option options[] = {
     {'p', "--port", "N", "Prefer this preview port (default 8000)."},
     {'H', "--lean-hover", NULL, "Show Lean hovers and tactic goals in HTML."},
     {'d', "--elaborated-deps", NULL, "Use Lean to compute dependency edges."},
-    {'a', "--lean-analysis", NULL, "Enable Lean code hovers and dependencies in one pass."},
+    {'a', "--lean-analysis", NULL, "Enable main text hovers and whole-document Lean dependencies."},
     {'A', "--full-analysis", NULL, "Enable -a plus experimental LaTeX formula hovers."},
     {'j', "--lean-workers", "N", "Use 1 or 2 Lean workers (default 2)."},
     {'n', "--no-cache", NULL, "Skip Lean analysis cache reads and writes."},

@@ -385,6 +385,36 @@ static void markdown_tex(Buf *b, const char *s, size_t n, int isroot, int *top_h
                          int *math_mode);
 void flatten(int id, int depth);
 
+/* Follow headings across includes in reading order. A literal \appendix
+   lasts to the end of the document. A heading such as "Appendix A. Proofs"
+   covers only that heading and its descendants. */
+static int appendix_level;
+
+static void track_appendix(const char *s, size_t n, size_t i) {
+    if (appendix_level == 1 || tex_is_escaped(s, i)) return;
+    size_t k = i + 1;
+    while (k < n && isalpha((unsigned char)s[k])) k++;
+    if (k - i == 9 && !memcmp(s + i, "\\appendix", 9)) {
+        appendix_level = 1;
+        return;
+    }
+    char cmd[16];
+    if (k - i > sizeof(cmd)) return;
+    memcpy(cmd, s + i + 1, k - i - 1);
+    cmd[k - i - 1] = 0;
+    int level = structural(cmd);
+    if (level < 2 || (appendix_level && level > appendix_level)) return;
+    char *title;
+    if (!arg_at(s, n, &k, &title)) return;
+    const char *name = trim(title);
+    size_t word = 0;
+    while (isalpha((unsigned char)name[word])) word++;
+    int appendix = (word == 8 && !strncasecmp(name, "appendix", word)) ||
+                   (word == 10 && !strncasecmp(name, "appendices", word));
+    appendix_level = appendix ? level : 0;
+    free(title);
+}
+
 /* Expand includes at their source location to retain document order. */
 static void expand_text(const char *source, const char *s, size_t n, int depth) {
     size_t start = 0;
@@ -433,6 +463,8 @@ static void expand_text(const char *source, const char *s, size_t n, int depth) 
             i = end;
             start = i;
         } else {
+            if (s[i] == '\\' && lean_hover_enabled && !appendix_hover_enabled && !appendix_capture)
+                track_appendix(s, n, i);
             i++;
         }
     }
@@ -577,6 +609,7 @@ static size_t lean_code_end(const char *s, size_t n, size_t begin) {
 
 /* Render module prose, single declarations, and captured groups in source order. */
 void flatten(int id, int depth) {
+    if (!depth) appendix_level = 0;
     if (depth > MAX_FILES) {
         die("inclusion depth exceeded");
         return;
@@ -665,12 +698,20 @@ void flatten(int id, int depth) {
                 Segment *box = appendix_capture ? &appendix_segs[nappendix_segs - 1]
                                                  : &segs[nsegs - 1];
                 box->capture = capture != NULL;
-                if (capture && lean_hover_enabled) {
+                box->hover = lean_hover_enabled &&
+                             (appendix_hover_enabled || (!appendix_capture && !appendix_level));
+                if (lean_hover_enabled) {
                     box->file = id;
                     while (line_cursor < begin) line += s[line_cursor++] == '\n';
                     box->first_line = line;
                     while (line_cursor < code_end) line += s[line_cursor++] == '\n';
                     box->last_line = line;
+                    if (box->hover) {
+                        /* Lean normalizes CRLF, so send source lines, not raw byte offsets. */
+                        char range[48];
+                        snprintf(range, sizeof(range), "%zu-%zu ", box->first_line, line);
+                        add(&f->hover_ranges, range);
+                    }
                 }
                 box->statement_review = doc.statement_review;
                 box->proof_review = doc.proof_review;
@@ -691,6 +732,7 @@ void flatten(int id, int depth) {
                 Segment *code = appendix_capture ? &appendix_segs[nappendix_segs - 1]
                                                  : &segs[nsegs - 1];
                 code->file = id;
+                code->hover = box->hover;
                 code->capture = capture != NULL;
                 code->source_offset = begin;
                 code->declaration_kind = declaration;

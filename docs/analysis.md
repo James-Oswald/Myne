@@ -62,6 +62,17 @@ code. These features apply only to the HTML part of a build.
 - `-A` (`--full-analysis`) adds [LaTeX formula hovers](#experimental-formula-hovers)
   to `-a`. The browser matches formulas using the same Lean results.
 
+By default, Myne skips hovers and proof states in appendices. With `-a` or
+`-A`, Lean still checks appendix files for dependency edges. With `-H` alone,
+Myne skips appendix-only files entirely. In a shared file it generates hovers
+only for code displayed in the main text.
+
+This applies to [named appendices](authoring.md#appendices), material after
+`\appendix`, and headings beginning with “Appendix” or “Appendices”, such as
+`\chapter{Appendix A. Machine Constructions}`. A heading covers its subsections
+until the next heading at the same or a higher level. To include appendix
+hovers, set `appendixHover = true` under `[web]` in `myne.toml`.
+
 Select the small arrow after `by` to see the initial goal. The arrow after
 each tactic shows the hypotheses and goals remaining after that step.
 Select it again to collapse the state. You can leave several lines open
