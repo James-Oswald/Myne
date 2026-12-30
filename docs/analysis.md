@@ -62,6 +62,26 @@ code. These features apply only to the HTML part of a build.
 - `-A` (`--full-analysis`) adds [LaTeX formula hovers](#experimental-formula-hovers)
   to `-a`. The browser matches formulas using the same Lean results.
 
+### Hover depth
+
+With `-a`, `-A`, `-H` or `leanHover = true`, Myne generates one level of
+tooltips by default. Use `-r N` (`--hover-depth N`) to change how many levels
+Lean generates. A term in code, an expanded proof state or a rendered
+formula opens the first level.
+
+| Command | Result |
+| --- | --- |
+| `myne -a -r 0` | Keep elaborated dependencies and skip all Lean hovers and proof states. |
+| `myne -a` | Show the first tooltip with its expression, type and documentation. |
+| `myne -a -r 2` | Allow a second tooltip on terms inside the first tooltip. |
+| `myne -a -r -1` | Generate fully recursive tooltips. This can take much longer on large proofs. |
+
+Any positive integer sets the maximum number of levels. For example,
+`myne -r 2` enables two levels without requesting elaborated dependencies.
+The depth setting takes precedence regardless of flag order.
+
+### Appendices
+
 By default, Myne skips hovers and proof states in appendices. With `-a` or
 `-A`, Lean still checks appendix files for dependency edges. With `-H` alone,
 Myne skips appendix-only files entirely. In a shared file it generates hovers
@@ -72,6 +92,8 @@ This applies to [named appendices](authoring.md#appendices), material after
 `\chapter{Appendix A. Machine Constructions}`. A heading covers its subsections
 until the next heading at the same or a higher level. To include appendix
 hovers, set `appendixHover = true` under `[web]` in `myne.toml`.
+
+### Inspect code and proof states
 
 Select the small arrow after `by` to see the initial goal. The arrow after
 each tactic shows the hypotheses and goals remaining after that step.
@@ -93,7 +115,7 @@ over `⟶` in `(A ⋏ B) ⟶ (B ⋏ A)` to see
 `Propositional.Formula.impl (A ⋏ B) (B ⋏ A)`. Hover over the second `⋏`
 to see `Propositional.Formula.conj B A`. Both have type `Formula`.
 
-You can also hover over terms in a tooltip's **Type** or **Expression**
+With `-r 3`, hover over terms in a tooltip's **Type** or **Expression**
 to open another tooltip. In the proof of `swapConj`, expand the arrow
 after `have h`. Hover over `h`, then over `⋏` in its type, then over
 `Formula` in the next tooltip. Tab moves into a tooltip, Shift+Tab from

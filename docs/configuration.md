@@ -26,6 +26,7 @@ for the full list. In the repository, use `./bin/myne` in place of `myne`.
 | `-S`, `--serve` | Watch, serve HTML on localhost and refresh the browser. Requires `html` or `both`. |
 | `-p N`, `--port N` | Prefer this port (1–65535). The default is 8000. |
 | `-H`, `--lean-hover` | Show Lean expressions, inferred types, declaration comments and tactic goals in HTML. |
+| `-r N`, `--hover-depth N` | Set [hover depth](analysis.md#hover-depth). Use `0` to disable hovers, `1` for a single tooltip (the default when enabled), `2` for two levels or `-1` for full recursion. |
 | `-d`, `--elaborated-deps` | Use Lean to find dependency edges. |
 | `-a`, `--lean-analysis` | Enable Lean code hovers, proof states and elaborated dependencies in one pass. |
 | `-A`, `--full-analysis` | Add [LaTeX formula hovers](analysis.md#experimental-formula-hovers) to everything in `-a`. |
@@ -77,7 +78,7 @@ Set these under `[web]`.
 | `dependencyGraph` | `"basic"` | Match names in text or use `"elaborated"` for [Lean analysis](analysis.md). |
 | `dependencyGraphLabels` | `"name"` | Use `"name"` to prefer `@name` for [node labels](analysis.md#read-a-dependency-graph) or `"lean"` to show Lean names for every node. |
 | `leanHover` | `false` | Run Lean for code hovers and proof states, like `-H`. |
-| `appendixHover` | `false` | Include [appendices](analysis.md#choose-the-analysis-mode) when generating hovers and proof states. This setting alone never starts Lean. |
+| `appendixHover` | `false` | Include [appendices](analysis.md#appendices) when generating hovers and proof states. This setting alone never starts Lean. |
 | `formulaHover` | `false` | Add experimental hovers to rendered LaTeX when Lean code hovers are enabled. This setting alone never starts Lean. |
 
 ## Reference options

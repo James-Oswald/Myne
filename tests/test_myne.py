@@ -251,6 +251,20 @@ example (abbreviation abbrev₁ αabbrev abbrev? abbrev! : Count) : Count :=
             _, appendix = build("-a")
             self.assertNotIn("data-lean-", appendix)
 
+    def test_hover_depth_validation_and_zero_override(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            (base / "myne.toml").write_text('root = "Main.lean"\n[web]\nleanHover = true\n')
+            (base / "Main.lean").write_text("/-- Draft. -/\ntheorem draft : True := missingProof\n")
+            for value in ("-2", "2.5", "1x", "", "999999999999999999999999999"):
+                result = run("--hover-depth", value, cwd=base)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("--hover-depth must be", result.stderr)
+            result = run("-r", "0", "-H", cwd=base)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("Lean analysis", result.stderr)
+            self.assertNotIn("data-lean-", (base / "out/html/index.html").read_text())
+
     @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
     def test_recursive_hover_reuses_polymorphic_projections(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
@@ -266,7 +280,7 @@ example (abbreviation abbrev₁ αabbrev abbrev? abbrev! : Count) : Count :=
                 "theorem unfolds {σ V : Type} {α : Type u} (I : Model σ V) [h : Eval σ V α] "
                 "(a : α) : current I a = h.eval I a := by\n  simp only [current]\n"
             )
-            result = run("-H", "-i", "Main.lean", cwd=base)
+            result = run("-r", "-1", "-i", "Main.lean", cwd=base)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("Lean hovers [", result.stderr)
             html = (base / "out/html/index.html").read_text()
@@ -420,7 +434,7 @@ example (abbreviation abbrev₁ αabbrev abbrev? abbrev! : Count) : Count :=
             relation = apps["R (f x)\r\n    y"]
             self.assertEqual(relation["data-lean-expr"], "R (f x) y")
             self.assertEqual(relation["data-lean-type"], "Prop")
-            self.assertIn("data-lean-expr-hints", relation)
+            self.assertNotIn("data-lean-expr-hints", relation)
             self.assertEqual(apps["f x"]["data-lean-type"], "Nat")
             self.assertNotIn("id a", apps)
             runtime = (page.parent / "runtime.js").read_text(encoding="utf-8")
@@ -510,11 +524,37 @@ example (abbreviation abbrev₁ αabbrev abbrev? abbrev! : Count) : Count :=
                 "  let n : Nat := Nat.succ 1\n"
                 "  exact h.symm\n"
             )
-            for _ in range(2):
-                result = run("--lean-hover", cwd=base)
+
+            def build(*flags):
+                result = run(*flags, cwd=base)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 page = Hovers()
-                page.feed((base / "out/html/index.html").read_text())
+                html = (base / "out/html/index.html").read_text()
+                page.feed(html)
+                return page, html, result.stderr
+
+            page, default, _ = build("-a")
+            self.assertIn("data-lean-goal-hints", default)
+            self.assertNotIn("data-lean-type-hints", default)
+            self.assertNotIn("data-lean-expr-hints", default)
+            self.assertEqual(dict(page.terms(page.steps[2], "goals"))["h"]["data-lean-type"], "𝒜 ∧ β")
+            _, explicit, log = build("--hover-depth", "1", "-a")
+            self.assertEqual(default, explicit)
+            self.assertIn("reused Lean analysis for 1/1 files", log)
+
+            page, _, _ = build("-a", "-r", "2")
+            terms = dict(page.terms(page.steps[2], "goals"))
+            for h in (page.binders["h"], terms["h"]):
+                nested = dict(page.terms(h, "type"))
+                self.assertEqual(nested["𝒜 ∧ β"]["data-lean-expr"], "And 𝒜 β")
+                for value in nested.values():
+                    self.assertNotIn("data-lean-type-hints", value)
+                    self.assertNotIn("data-lean-expr-hints", value)
+            # The same term at the top level still has its own nested tooltip.
+            self.assertIn("data-lean-type-hints", terms["β"])
+
+            for _ in range(2):
+                page, _, log = build("-a", "--hover-depth", "-1")
                 state = page.steps[2]
                 self.assertIn("𝒜 β : Prop", state["data-lean-goals"])
                 self.assertIn("n : Nat := ", state["data-lean-goals"])
@@ -531,7 +571,16 @@ example (abbreviation abbrev₁ αabbrev abbrev? abbrev! : Count) : Count :=
                 self.assertEqual(dict(page.terms(nested["𝒜 ∧ β"], "expr"))["𝒜"], terms["𝒜"])
                 self.assertEqual(page.steps[-1]["data-lean-goals"], "no goals")
                 self.assertNotIn("data-lean-goal-hints", page.steps[-1])
-            self.assertIn("reused Lean analysis for 1/1 files", result.stderr)
+            self.assertIn("reused Lean analysis for 1/1 files", log)
+
+            page, html, log = build("-A", "--hover-depth", "0")
+            self.assertIn("reused Lean analysis for 1/1 files", log)
+            self.assertNotIn("data-lean-", html)
+            self.assertFalse(page.steps)
+            self.assertIn("This graph uses Lean's elaborated types",
+                          (base / "out/html/dependencies.html").read_text())
+            _, html, _ = build("-a")
+            self.assertEqual(default, html)
 
     @unittest.skipUnless(shutil.which("lean"), "Lean is not installed")
     def test_lean_hover_markdown_links(self) -> None:

@@ -322,6 +322,7 @@ static const Option options[] = {
     {'S', "--serve", NULL, "Watch and serve a live preview (html or both)."},
     {'p', "--port", "N", "Prefer this preview port (default 8000)."},
     {'H', "--lean-hover", NULL, "Show Lean hovers and tactic goals in HTML."},
+    {'r', "--hover-depth", "N", "Set hover levels (default 1, 0 off, -1 fully recursive)."},
     {'d', "--elaborated-deps", NULL, "Use Lean to compute dependency edges."},
     {'a', "--lean-analysis", NULL, "Enable main text hovers and whole-document Lean dependencies."},
     {'A', "--full-analysis", NULL, "Enable -a plus experimental LaTeX formula hovers."},
@@ -390,6 +391,18 @@ int main(int argc, char **argv) {
         case 'w': watch = 1; break;
         case 'S': serve = watch = live = 1; break;
         case 'H': hover = 1; break;
+        case 'r': {
+            char *end;
+            errno = 0;
+            long depth = strtol(value, &end, 10);
+            if (errno || end == value || *end || depth < -1 || depth > INT_MAX) {
+                die("--hover-depth must be -1 or a nonnegative integer");
+                return 1;
+            }
+            lean_hover_depth = (int)depth;
+            hover = 1;
+            break;
+        }
         case 'd': deps = 1; break;
         case 'a': hover = deps = 1; break;
         case 'A': hover = deps = formulas = 1; break;
@@ -457,7 +470,7 @@ int main(int argc, char **argv) {
     if (!input_is_dir) root = input_arg;
     if (format_arg) format = format_arg;
     if (style_arg) style = style_arg;
-    if (hover) lean_hover_enabled = 1;
+    if (hover) lean_hover_enabled = lean_hover_depth != 0;
     if (deps) elaborated_dependency_graph = 1;
     if (formulas) formula_hover_enabled = 1;
     if (output_arg) {

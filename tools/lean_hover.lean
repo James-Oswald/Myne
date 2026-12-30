@@ -6,7 +6,8 @@ open Lean Elab
 private def encode (s : String) : String :=
   s.replace "\\" "\\\\" |>.replace "\n" "\\n" |>.replace "\r" "\\r" |>.replace "\t" "\\t"
 
-private abbrev TermCache := Std.HashMap (ExprStructEq × Array (Name × ExprStructEq)) Nat
+-- A source term and a nested copy may have different numbers of levels left.
+private abbrev TermCache := Std.HashMap (Option Nat × ExprStructEq × Array (Name × ExprStructEq)) Nat
 
 -- Emit each constant's documentation once per file. An undocumented constant
 -- can still belong to a captured group in another chapter of the document.
@@ -101,6 +102,7 @@ private inductive HoverRecord where
   | tactic (index : Nat) (goals : HoverText)
 
 private structure HoverWriter where
+  maxDepth : Option Nat
   records : IO.Ref (Array HoverRecord)
   ids : IO.Ref (NameMap Nat)
   locals : IO.Ref (NameMap Nat)
@@ -195,7 +197,7 @@ private partial def renderCode (code : Widget.CodeWithInfos)
     return s.tag start (← visit i.ctx ti)
 
 private partial def HoverWriter.term (w : HoverWriter) (ctx : ContextInfo) (ti : TermInfo)
-    (depth := 0) : IO Nat := do
+    (depth := 1) : IO Nat := do
   let e := ti.expr.consumeMData
   -- Delaboration can reuse a fresh local ID under different binders. Follow
   -- types transitively: for (a : α), the binder for α matters as well.
@@ -206,7 +208,8 @@ private partial def HoverWriter.term (w : HoverWriter) (ctx : ContextInfo) (ti :
       fv := collectFVars fv d.type
     i := i + 1
   let vars := fv.fvarIds.filterMap ti.lctx.find?
-  let key := (ExprStructEq.mk e, vars.map fun d => (d.userName, ExprStructEq.mk d.type))
+  let remaining := w.maxDepth.map (· - depth)
+  let key := (remaining, ExprStructEq.mk e, vars.map fun d => (d.userName, ExprStructEq.mk d.type))
   -- Metavariables can be assigned differently at the next source position.
   -- Still visit each node only once within this term or proof state.
   let cache := if e.hasMVar || vars.any (·.type.hasMVar) then w.targetTerms else w.treeTerms
@@ -226,10 +229,9 @@ private partial def HoverWriter.term (w : HoverWriter) (ctx : ContextInfo) (ti :
     else pure 0
   -- Mark the in-progress value to break cycles before visiting its children.
   cache.modify (·.insert key 0)
-  -- Sorts ascend indefinitely. Avoid re-entering the expression being
-  -- described, and bound expansion of pathological custom delaborators.
+  -- Sorts ascend indefinitely, even when the user requests full recursion.
   let annotate := fun (code : Widget.CodeWithInfos) => do
-    if (e.isSort && e != mkSort .zero) || depth >= 16 then
+    if remaining == some 0 || (e.isSort && e != mkSort .zero) then
       return ({ text := code.stripTags } : HoverText)
     renderCode code fun subCtx sub =>
       if sub.expr.consumeMData == e then pure 0 else w.term subCtx sub (depth + 1)
@@ -247,7 +249,10 @@ private def HoverWriter.goals (w : HoverWriter) (ctx : ContextInfo)
     if s.size > 0 then s := s.push "\n"
     if let some name := g.userName? then s := s.push s!"case {name}\n"
     for hyp in g.hyps do
-      let type ← renderCode hyp.type visit
+      -- The hypothesis name opens a tooltip. Its type inside that tooltip
+      -- is one level deeper than the same type printed in the proof state.
+      let type ← if w.maxDepth == some 1 then pure { text := hyp.type.stripTags }
+        else renderCode hyp.type (fun c t => w.term c t 2)
       for name in hyp.names, fvar in hyp.fvarIds do
         let doc ← w.doc fvar.name true
         let id ← w.value doc type { text := name }
@@ -420,8 +425,9 @@ private structure SavedFile where
   blocks : Array Syntax.Range
   commands : Array SavedCommand
 
-private def renderTree (targets : Array Target) (tick : IO Unit) : IO CommandHovers := do
-  let w : HoverWriter := ⟨← IO.mkRef #[], ← IO.mkRef {}, ← IO.mkRef {}, ← IO.mkRef 0,
+private def renderTree (targets : Array Target) (maxDepth : Option Nat) (tick : IO Unit) :
+    IO CommandHovers := do
+  let w : HoverWriter := ⟨maxDepth, ← IO.mkRef #[], ← IO.mkRef {}, ← IO.mkRef {}, ← IO.mkRef 0,
     ← IO.mkRef 0, ← IO.mkRef {}, ← IO.mkRef {}⟩
   for target in targets, index in [:targets.size] do
     w.targetTerms.set {}
@@ -430,7 +436,8 @@ private def renderTree (targets : Array Target) (tick : IO Unit) : IO CommandHov
   w.records.get
 
 private def renderMissing (targets : Array (Array Target)) (jobs : Array Nat)
-    (parts : Array CommandHovers) (parallel : Bool) (tick : IO Unit) : IO (Array CommandHovers) := do
+    (parts : Array CommandHovers) (parallel : Bool) (maxDepth : Option Nat) (tick : IO Unit) :
+    IO (Array CommandHovers) := do
   let mut parts := parts
   -- The C scheduler grants this worker the second slot only for a
   -- single-file batch. Each task owns its term caches and its output.
@@ -440,7 +447,7 @@ private def renderMissing (targets : Array (Array Target)) (jobs : Array Nat)
     repeat
       let j ← next.atomically (m := IO) (modifyGet fun n => (n, n + 1))
       let some i := jobs[j]? | break
-      let part ← renderTree targets[i]! tick
+      let part ← renderTree targets[i]! maxDepth tick
       results := results.push (i, part)
     pure results
   if parallel && jobs.size > 1 then
@@ -454,7 +461,7 @@ private def renderMissing (targets : Array (Array Target)) (jobs : Array Nat)
 
 private def writeHovers (out : IO.FS.Handle) (reply : IO.FS.Stream)
     (state : IncrementalState) (blocks : Array Syntax.Range) (prev : Option SavedFile)
-    (watch parallel : Bool) :
+    (watch parallel : Bool) (maxDepth : Option Nat) :
     IO (Array SavedCommand) := do
   let trees := state.commandState.infoState.trees.toArray
   let old := prev.map (·.state.commandState.infoState.trees.toArray) |>.getD #[]
@@ -506,7 +513,7 @@ private def writeHovers (out : IO.FS.Handle) (reply : IO.FS.Stream)
       set (n + 1, now)
     else
       set (n + 1, last)
-  parts ← renderMissing targets jobs parts parallel tick
+  parts ← renderMissing targets jobs parts parallel maxDepth tick
   let docs ← IO.mkRef ({} : HoverDocs)
   let mut encoded := #[]
   for part in parts, inputs in targets, i in [:parts.size] do
@@ -574,7 +581,7 @@ private def loadHeader (header : HeaderSyntax) (opts : Options) (messages : Mess
 
 private def analyze (saved : IO.Ref (Option SavedFile)) (watch parallel : Bool)
     (dir : System.FilePath) (reply : IO.FS.Stream) (mode : String) (cacheInputs : Bool)
-    (lines : List (Nat × Nat))
+    (lines : List (Nat × Nat)) (maxDepth : Option Nat)
     (pinned : Array String) (last : IO.Ref (Option ImportedHeader)) : IO UInt32 := do
   -- Loading imported parser and elaborator extensions requires the ordinary
   -- Lean frontend initializer setup, including when Init is the only import.
@@ -631,7 +638,7 @@ private def analyze (saved : IO.Ref (Option SavedFile)) (watch parallel : Bool)
   -- Main-text hovers can refer to declarations in a dependencies-only file.
   out.putStrLn s!"MYNE_MODULE\t{encode mainModule.toString}"
   if mode != "deps" then
-    hovers ← writeHovers out reply state blocks prev watch parallel
+    hovers ← writeHovers out reply state blocks prev watch parallel maxDepth
   if mode != "hover" then
     let env := state.commandState.env
     -- map₂ contains this module's declarations; map₁ contains its imports.
@@ -646,7 +653,8 @@ private def analyze (saved : IO.Ref (Option SavedFile)) (watch parallel : Bool)
 -- Only the primary watch worker retains one file and its command snapshots.
 -- EOF on the control pipe also handles a lost parent.
 def main (args : List String) : IO UInt32 := do
-  let [dir] := args | throw (IO.userError "expected worker directory")
+  let [dir, depth] := args | throw (IO.userError "expected worker directory and hover depth")
+  let maxDepth := depth.toNat?  -- -1 selects full recursion.
   let control ← IO.getStdin
   let reply ← IO.getStdout
   let cwd ← IO.currentDir
@@ -667,7 +675,7 @@ def main (args : List String) : IO UInt32 := do
       let input := IO.FS.Stream.ofBuffer (← IO.mkRef {})
       IO.withStdin input <| IO.withStdout (← IO.getStderr)
         (analyze saved (fields.contains "watch") (fields.contains "parallel")
-          dir reply mode (!fields.contains "no-cache") lines pinned last)
+          dir reply mode (!fields.contains "no-cache") lines maxDepth pinned last)
     catch e =>
       IO.eprintln e
       pure 1

@@ -48,6 +48,8 @@ static void stop_worker(LeanWorker *w) {
 
 /* The helper reserves stdout for progress and acknowledgments; Lean diagnostics go to stderr. */
 static int spawn_worker(LeanWorker *w, const char *lake, const char *helper) {
+    char depth[16];
+    snprintf(depth, sizeof(depth), "%d", lean_hover_depth);
 #ifdef _WIN32
     SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, TRUE};
     HANDLE in = NULL, send = NULL, receive = NULL, out = NULL;
@@ -62,9 +64,10 @@ static int spawn_worker(LeanWorker *w, const char *lake, const char *helper) {
     startup.hStdInput = in;
     startup.hStdOutput = out;
     startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
-    size_t cap = strlen(helper) + strlen(w->dir) + 48;
+    size_t cap = strlen(helper) + strlen(w->dir) + strlen(depth) + 48;
     char *cmd = xmalloc(cap);
-    snprintf(cmd, cap, "%s --run \"%s\" \"%s\"", lake ? "lake env lean" : "lean", helper, w->dir);
+    snprintf(cmd, cap, "%s --run \"%s\" \"%s\" %s", lake ? "lake env lean" : "lean",
+             helper, w->dir, depth);
     BOOL created = CreateProcessA(NULL, cmd, NULL, NULL, TRUE, CREATE_NO_WINDOW,
                                   NULL, lake ? lake : basedir, &startup, &pi);
     free(cmd);
@@ -95,8 +98,8 @@ finish:
         if (dup2(in[0], STDIN_FILENO) < 0 || dup2(out[1], STDOUT_FILENO) < 0) _exit(127);
         close(in[0]); close(in[1]); close(out[0]); close(out[1]);
         if (chdir(lake ? lake : basedir)) _exit(127);
-        if (lake) execlp("lake", "lake", "env", "lean", "--run", helper, w->dir, (char *)NULL);
-        else execlp("lean", "lean", "--run", helper, w->dir, (char *)NULL);
+        if (lake) execlp("lake", "lake", "env", "lean", "--run", helper, w->dir, depth, (char *)NULL);
+        else execlp("lean", "lean", "--run", helper, w->dir, depth, (char *)NULL);
         perror("myne: cannot run Lean or Lake");
         _exit(127);
     }
@@ -295,7 +298,8 @@ static const char *analysis_mode(int file, int with_deps) {
  * Dependency records cover the whole file regardless of that selection. */
 static Hash hover_key(int file) {
     Buf *ranges = &files[file].hover_ranges;
-    return mix(HASH_INIT, ranges->s, ranges->n);
+    Hash h = mix(HASH_INIT, &lean_hover_depth, sizeof(lean_hover_depth));
+    return mix(h, ranges->s, ranges->n);
 }
 
 static char *entry_path(const char *dir, int file, const char *mode) {
