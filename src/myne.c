@@ -317,6 +317,7 @@ static const Option options[] = {
     {'f', NULL, "FORMAT", "Generate html, tex or both."},
     {'o', NULL, "DIR", "Set the output directory."},
     {'s', NULL, "STYLE", "Use plain, verso, hutter or a CSS file."},
+    {'C', "--collapsible-sidebar", NULL, "Enable a collapsible table of contents in HTML."},
     {'P', "--pdf", NULL, "Compile the PDF with latexmk (tex or both)."},
     {'w', "--watch", NULL, "Rebuild when project files change."},
     {'S', "--serve", NULL, "Watch and serve a live preview (html or both)."},
@@ -349,7 +350,7 @@ static void usage(void) {
         char label[64];
         snprintf(label, sizeof(label), "-%c%s%s%s%s", opt->key, opt->name ? ", " : "",
                  opt->name ? opt->name : "", opt->value ? " " : "", opt->value ? opt->value : "");
-        printf("  %-24s%s\n", label, opt->help);
+        printf("  %-27s%s\n", label, opt->help);
     }
     puts("\nLean analysis levels (HTML)\n"
          "  -a0  Read source text only (default).\n"
@@ -368,6 +369,7 @@ int main(int argc, char **argv) {
         }
     }
     int watch = 0, serve = 0, explicit_config = 0, pdf = 0;
+    int collapsible_sidebar = 0;
     int level = -1, hover = 0, deps = 0;
     int depth_given = 0, hover_depth = 1;
     char *input_arg = ".", *format_arg = NULL, *output_arg = NULL, *style_arg = NULL;
@@ -397,6 +399,7 @@ int main(int argc, char **argv) {
         case 'f': format_arg = value; break;
         case 'o': output_arg = value; break;
         case 's': style_arg = value; break;
+        case 'C': collapsible_sidebar = 1; break;
         case 'P': pdf = 1; break;
         case 'w': watch = 1; break;
         case 'S': serve = watch = live = 1; break;
@@ -484,6 +487,7 @@ int main(int argc, char **argv) {
     if (!input_is_dir) root = input_arg;
     if (format_arg) format = format_arg;
     if (style_arg) style = style_arg;
+    if (collapsible_sidebar) web_collapsible_sidebar = 1;
     int preset = level >= 0 ? level : web_analysis_level;
     if (preset >= 0) {
         lean_hover_enabled = elaborated_dependency_graph = preset > 0;

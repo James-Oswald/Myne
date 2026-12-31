@@ -25,7 +25,7 @@ char basedir[PATH_MAX], output[PATH_MAX];
 char *root, *format, *style, *tex_root, *page_heading, *bibcfg[64];
 int nbibcfg;
 int live, port = 8000, failed, root_index, tex_root_index = -1;
-int dark_mode_toggle = 1, page_heading_level, web_table_of_contents = 1;
+int dark_mode_toggle = 1, page_heading_level, web_table_of_contents = 1, web_collapsible_sidebar;
 int web_show_human_review = 1, web_graph_lean_labels;
 int web_reference_publication_venue = 1, web_reference_editors = 1;
 int web_reference_editors_only_without_authors = 1;

@@ -677,7 +677,7 @@ static void citation_number(Buf *b, const Bib *entry) {
     add(b, tmp);
 }
 
-static void cite_group_html(Buf *b, char *keys, int textual) {
+static void cite_group_html(Buf *b, char *keys, int kind) {
     Bib *entries[MAX_BIB];
     int count = 0;
     for (char *key = strtok(keys, ","); key; key = strtok(NULL, ",")) {
@@ -699,15 +699,23 @@ static void cite_group_html(Buf *b, char *keys, int textual) {
     if (!count) {
         return;
     }
-    if (textual) {
+    if (kind != CITE_MARKER) {
         for (int i = 0; i < count; i++) {
             if (i) add(b, "; ");
-            const char *people = *entries[i]->author ? entries[i]->author
-                                 : web_reference_editors ? entries[i]->editor : "";
-            bib_people_html(b, people);
-            add(b, " (");
-            bib_text_html(b, entries[i]->year);
-            add(b, ")");
+            const Bib *entry = entries[i];
+            if (kind == CITE_TITLE) bib_title_html(b, entry);
+            if (kind == CITE_TEXT || kind == CITE_AUTHOR) {
+                const char *people = *entry->author ? entry->author
+                                     : web_reference_editors ? entry->editor : "";
+                bib_people_html(b, people);
+            }
+            if (kind == CITE_TEXT) ch(b, ' ');
+            if (kind == CITE_YEAR) bib_text_html(b, entry->year);
+            if (kind == CITE_TEXT || kind == CITE_YEAR_PAREN) {
+                ch(b, '(');
+                bib_text_html(b, entry->year);
+                ch(b, ')');
+            }
         }
         ch(b, ' ');
     }
@@ -1016,6 +1024,28 @@ static void render_inline(Buf *b, const char *s, size_t n, int depth, InlineMode
                 i++;
                 continue;
             }
+            Citation cite;
+            size_t after;
+            if (tex_citation_at(s, n, i, &after, &cite)) {
+                if (cite.before_len) {
+                    render_inline(b, cite.before, cite.before_len, depth + 1, mode);
+                    ch(b, ' ');
+                }
+                if (hover) {
+                    ch(b, '[');
+                    escape(b, cite.keys);
+                    ch(b, ']');
+                } else {
+                    cite_group_html(b, cite.keys, cite.kind);
+                }
+                if (cite.after_len) {
+                    add(b, ", ");
+                    render_inline(b, cite.after, cite.after_len, depth + 1, mode);
+                }
+                free(cite.keys);
+                i = after;
+                continue;
+            }
             char *cmd = slice(s + i + 1, name - i - 1);
             if (!strcmp(cmd, "and")) {
                 add(b, " and ");
@@ -1042,10 +1072,6 @@ static void render_inline(Buf *b, const char *s, size_t n, int depth, InlineMode
                 add(b, " (");
                 render_inline(b, arg, strlen(arg), depth + 1, mode);
                 ch(b, ')');
-            } else if (hover && has && (!strcmp(cmd, "cite") || !strcmp(cmd, "citet"))) {
-                ch(b, '[');
-                escape(b, arg);
-                ch(b, ']');
             } else if (hover && has && (!strcmp(cmd, "label") || !strcmp(cmd, "bibliography") ||
                                         !strcmp(cmd, "includegraphics") || !strcmp(cmd, "begin"))) {
                 /* Omit document-level commands in tooltip fragments. */
@@ -1063,8 +1089,6 @@ static void render_inline(Buf *b, const char *s, size_t n, int depth, InlineMode
                 add(b, bold ? "<strong>" : "<em>");
                 render_inline(b, arg, strlen(arg), depth + 1, mode);
                 add(b, bold ? "</strong>" : "</em>");
-            } else if (has && (!strcmp(cmd, "cite") || !strcmp(cmd, "citet"))) {
-                cite_group_html(b, arg, !strcmp(cmd, "citet"));
             } else if (has && !strcmp(cmd, "footnote")) {
                 int number = ++nfoot;
                 char marker[64], item[32];

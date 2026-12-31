@@ -63,9 +63,12 @@ a TeX root that loads `graphicx`.
 
 ## Citations
 
-Use `\cite{key}` for a citation marker or `\citet{key}` for a textual
-citation. Supply a BibTeX file with `\bibliography{references}` or set
-`bibliography` in the manifest. See the [basic example](../examples/basic).
+Use `\cite{key}` or `\citep{key}` for a citation marker and `\citet{key}`
+for a textual citation. Optional notes can specify a page or introduce a
+source, as in `\citep[see][p. 12]{key}`. Use [`@ref`](declarations.md#citing-a-source)
+to credit the source of a definition, theorem or proof. Supply a BibTeX
+file with `\bibliography{references}` or set `bibliography` in the manifest.
+See the [basic example](../examples/basic).
 
 Footnotes and citation notes appear in the margin on wide screens and
 below the text on narrow ones. Every citation keeps its marker. A repeated

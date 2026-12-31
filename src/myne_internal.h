@@ -132,6 +132,14 @@ typedef struct {
     int number;
 } Bib;
 
+enum { CITE_NONE, CITE_MARKER, CITE_TEXT, CITE_AUTHOR, CITE_YEAR, CITE_YEAR_PAREN, CITE_TITLE };
+typedef struct {
+    int kind;
+    char *keys;
+    const char *before, *after;
+    size_t before_len, after_len;
+} Citation;
+
 typedef struct {
     char *from, *to;
 } Mapping;
@@ -167,7 +175,7 @@ extern char basedir[PATH_MAX], output[PATH_MAX];
 extern char *root, *format, *style, *tex_root, *page_heading, *bibcfg[64];
 extern int nbibcfg;
 extern int live, port, failed, root_index, tex_root_index;
-extern int dark_mode_toggle, page_heading_level, web_table_of_contents;
+extern int dark_mode_toggle, page_heading_level, web_table_of_contents, web_collapsible_sidebar;
 extern int web_show_human_review, web_graph_lean_labels;
 extern int web_reference_publication_venue, web_reference_editors;
 extern int web_reference_editors_only_without_authors;
@@ -233,6 +241,7 @@ int graphic_at(const char *s, size_t n, size_t i, size_t *end, char **arg);
 const char *heading_name(int type);
 int tex_reference_at(const char *s, size_t n, size_t i, size_t *end, char **arg);
 int tex_is_escaped(const char *s, size_t i);
+int tex_citation_at(const char *s, size_t n, size_t i, size_t *end, Citation *out);
 int bibliography_at(const char *s, size_t n, size_t i, size_t *end, char **arg);
 int lean_doc_at(const char *s, size_t n, size_t i);
 size_t lean_doc_close(const char *s, size_t n, size_t i);

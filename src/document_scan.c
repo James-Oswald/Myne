@@ -44,6 +44,69 @@ int tex_is_escaped(const char *s, size_t i) {
     return slashes % 2;
 }
 
+/* Share citation recognition between @ref diagnostics and web prose. */
+static int citation_kind(const char *name, size_t len) {
+    static const struct {
+        const char *name;
+        int kind;
+    } commands[] = {
+        {"cite", CITE_MARKER}, {"citep", CITE_MARKER}, {"citenum", CITE_MARKER},
+        {"citet", CITE_TEXT}, {"citealt", CITE_TEXT}, {"citealp", CITE_TEXT},
+        {"citeauthor", CITE_AUTHOR}, {"citeyear", CITE_YEAR},
+        {"citeyearpar", CITE_YEAR_PAREN}, {"citetitle", CITE_TITLE},
+        {"parencite", CITE_MARKER}, {"autocite", CITE_MARKER}, {"textcite", CITE_TEXT},
+        {"footcite", CITE_MARKER}, {"fullcite", CITE_MARKER}, {"supercite", CITE_MARKER}
+    };
+    if (len < 4 || (strncasecmp(name, "cite", 4) && strncasecmp(name + len - 4, "cite", 4)))
+        return CITE_NONE;
+    for (size_t i = 0; i < sizeof(commands) / sizeof(*commands); i++) {
+        if (len == strlen(commands[i].name) && !strncasecmp(name, commands[i].name, len))
+            return commands[i].kind;
+    }
+    return CITE_NONE;
+}
+
+/* A single optional note follows the citation. With two, the first precedes
+   it. Notes borrow the source text, while the caller owns the key list. */
+int tex_citation_at(const char *s, size_t n, size_t i, size_t *end, Citation *out) {
+    if (i >= n || s[i] != '\\' || tex_is_escaped(s, i)) return 0;
+    size_t p = i + 1;
+    while (p < n && isalpha((unsigned char)s[p])) p++;
+    Citation cite = {0};
+    cite.kind = citation_kind(s + i + 1, p - i - 1);
+    if (!cite.kind) return 0;
+    if (p < n && s[p] == '*') p++;
+    for (int j = 0; j < 2; j++) {
+        while (p < n && isspace((unsigned char)s[p])) p++;
+        if (p == n || s[p] != '[') break;
+        size_t start = ++p, braces = 0;
+        while (p < n && (braces || s[p] != ']')) {
+            if (s[p] == '\\' && p + 1 < n) {
+                p += 2;
+                continue;
+            }
+            if (s[p] == '{') braces++;
+            if (s[p] == '}' && braces) braces--;
+            p++;
+        }
+        if (p == n) return 0;
+        cite.before = cite.after;
+        cite.before_len = cite.after_len;
+        cite.after = s + start;
+        cite.after_len = p - start;
+        p++;
+    }
+    if (!arg_at(s, n, &p, &cite.keys)) return 0;
+    if (!cite.keys[strspn(cite.keys, " \t\r\n,")]) {
+        free(cite.keys);
+        return 0;
+    }
+    *end = p;
+    if (out) *out = cite;
+    else free(cite.keys);
+    return 1;
+}
+
 int bibliography_at(const char *s, size_t n, size_t i, size_t *end, char **arg) {
     const char command[] = "\\bibliography";
     size_t len = sizeof(command) - 1;

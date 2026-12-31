@@ -21,6 +21,7 @@ for the full list. In the repository, use `./bin/myne` in place of `myne`.
 | `-f FORMAT` | Generate `html`, `tex` or `both`. |
 | `-o DIR` | Change the output directory. Use an absolute path to write outside the project unambiguously. |
 | `-s STYLE` | Select `plain`, `verso`, `hutter` or a CSS file. |
+| `-C`, `--collapsible-sidebar` | Enable the collapsible sidebar for this HTML build. |
 | `-P`, `--pdf` | Run `latexmk` on the TeX root. Requires `tex` or `both`. |
 | `-w`, `--watch` | Rebuild when sources or assets change. |
 | `-S`, `--serve` | Watch, serve HTML on localhost and refresh the browser. Requires `html` or `both`. |
@@ -74,6 +75,7 @@ Set these under `[web]`.
 | `style` | `"plain"` | Choose colored declaration boxes, `"verso"` for a warm paper background, `"hutter"` for green definitions and red results, or a path ending in `.css`. |
 | `pageHeading` | `"section"` | Deepest heading to start a page. Choose `part`, `chapter`, `section`, `subsection` or `subsubsection`. |
 | `tableOfContents` | `true` | List top-level pages on the title page and immediate children on parent pages. |
+| `collapsibleSidebar` | `false` | Group child pages under expandable headings and add a **Contents** button to show or hide the sidebar. |
 | `darkModeToggle` | `true` | Show the theme switch. The browser remembers the reader's choice across pages. |
 | `showHumanReview` | `true` | Show [review badges](human-review.md) where statuses are recorded. |
 | `analysisLevel` | unset | Select [level 0, 1, 2 or 3](analysis.md#choose-the-analysis-mode) for the project. When set, this replaces `leanHover` and `dependencyGraph`. A command-line level takes precedence. |
@@ -82,6 +84,18 @@ Set these under `[web]`.
 | `leanHover` | `false` | Run Lean for code hovers and proof states, like `-H`. |
 | `appendixHover` | `false` | Include [appendices](analysis.md#appendices) when generating hovers and proof states. This setting alone never starts Lean. |
 | `formulaHover` | `false` | Add experimental hovers to rendered LaTeX when Lean code hovers are enabled. This setting alone never starts Lean. |
+
+### Collapsible sidebar
+
+To let readers expand chapters and sections independently, add
+`collapsibleSidebar = true` under `[web]`. This works with any style and
+uses the pages selected by `pageHeading`, even with `tableOfContents = false`.
+
+Select the arrow to expand or collapse a heading, or select its title to
+visit the page. The current branch opens automatically. The browser keeps
+other open branches and the sidebar scroll position in the same tab. On
+narrow screens the sidebar starts closed. Use the button next to the
+document title to open it and press Escape to dismiss it.
 
 ## Reference options
 

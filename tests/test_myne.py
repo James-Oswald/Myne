@@ -1029,6 +1029,64 @@ for (const platform of ['Win32', 'MacIntel']) {
             self.assertIn('<h1>References</h1>', refs)
             self.assertIn('Appendix material.', (html_dir / "subsection-003.html").read_text())
 
+    def test_collapsible_sidebar(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            config = base / "myne.toml"
+            manifest = ('root = "main.lean"\nformat = "both"\nbibliography = "refs.bib"\n'
+                        '[web]\npageHeading = "subsection"\ntableOfContents = false\n')
+            (base / "refs.bib").write_text('@article{ref, title={Paper}}\n')
+            (base / "main.lean").write_text(
+                r"/-! \title{Book}\chapter{First}\section{Parent}\subsection{Child}"
+                r"\section{Sibling}\chapter{Second}\subsection{Skipped level}\cite{ref} -/" "\n"
+                "/-- Example. -/\ntheorem exampleValue : True := by trivial\n"
+                "--myne:appendix_start Supplement\n/-! More. -/\n--myne:appendix_end\n"
+            )
+            html = base / "out/html"
+
+            def build(setting="", *flags):
+                config.write_text(manifest + setting)
+                result = run(*flags, cwd=base)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("Lean analysis", result.stderr)
+                return (html / "index.html").read_text()
+
+            flat = build()
+            tex = (base / "out/tex/main.tex").read_text()
+            self.assertNotIn("sidebar-toggle", flat)
+            self.assertNotIn("<details", flat)
+            self.assertEqual(flat, build("collapsibleSidebar = false\n"))
+            tree = build("collapsibleSidebar = true\n")
+            self.assertIn("sidebar-toggle", tree)
+            self.assertNotIn("sidebar-toggle", (html / "dependencies.html").read_text())
+            self.assertNotIn("class=page-toc", tree)
+            self.assertEqual(tex, (base / "out/tex/main.tex").read_text())
+            self.assertEqual(tree, build("", "-C"))
+            self.assertEqual(tree, build("collapsibleSidebar = false\n", "--collapsible-sidebar"))
+
+            def sidebar(page):
+                return (html / page).read_text().split("<nav class=toc-nav")[1].split("</nav>")[0]
+
+            index = sidebar("index.html")
+            self.assertEqual(index.count("<details>"), 4)
+            self.assertNotIn("<details open>", index)
+            self.assertIn(" Child</a></div></details><a ", index)
+            self.assertIn(" Sibling</a></div></details><details><summary>", index)
+            self.assertIn(" Skipped level</a></div></details><a ", index)
+            self.assertIn(">References</a><details><summary>", index)
+            self.assertIn(">Appendices</a></summary><div>", index)
+            child = sidebar("subsection-003.html")
+            self.assertEqual(child.count("<details open>"), 2)
+            self.assertIn('href="subsection-003.html" aria-current="page"', child)
+            self.assertEqual(sidebar("chapter-005.html").count("<details open>"), 1)
+            self.assertEqual(sidebar("subsection-008.html").count("<details open>"), 1)
+            self.assertNotIn("<details open>", sidebar("references.html"))
+
+            config.write_text(manifest + 'collapsibleSidebar = "yes"\n')
+            result = run(cwd=base)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("collapsibleSidebar must be true or false", result.stderr)
+
     def test_tex_output_rewrites_local_bibliography_paths(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp)

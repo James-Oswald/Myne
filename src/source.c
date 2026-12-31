@@ -60,7 +60,7 @@ static const char *lean_environment(int kind) {
 }
 
 typedef struct {
-    Buf name, label, nl, formula, proof, plain;
+    Buf name, label, ref, nl, formula, proof, plain;
     int annotated, type;
     HumanReviewStatus statement_review, proof_review;
 } LeanDoc;
@@ -68,6 +68,7 @@ typedef struct {
 static void lean_doc_free(LeanDoc *doc) {
     free(doc->name.s);
     free(doc->label.s);
+    free(doc->ref.s);
     free(doc->nl.s);
     free(doc->formula.s);
     free(doc->proof.s);
@@ -105,6 +106,7 @@ static int lean_doc_tag(const char *s, size_t n, const char **tag, size_t *tag_l
     size_t len = i - begin;
     if (!((len == 4 && !memcmp(s + begin, "name", 4)) ||
           (len == 5 && !memcmp(s + begin, "label", 5)) ||
+          (len == 3 && !memcmp(s + begin, "ref", 3)) ||
           (len == 2 && !memcmp(s + begin, "nl", 2)) ||
           (len == 7 && !memcmp(s + begin, "formula", 7)) ||
           (len == 5 && !memcmp(s + begin, "proof", 5)) ||
@@ -113,7 +115,7 @@ static int lean_doc_tag(const char *s, size_t n, const char **tag, size_t *tag_l
           is_review_tag(s + begin, len))) {
         return 0;
     }
-    if (is_review_tag(s + begin, len) && i < n &&
+    if ((len == 3 || is_review_tag(s + begin, len)) && i < n &&
         !isspace((unsigned char)s[i]) && s[i] != ':') {
         return 0;
     }
@@ -167,8 +169,49 @@ static void lean_doc_review_status(HumanReviewStatus *status, const char *tag,
     }
 }
 
-static LeanDoc lean_doc_parse(const char *s, size_t n, const char *rel) {
+/* A backtick span contains literal text, including any TeX commands. */
+static size_t inline_code_close(const char *s, size_t n, size_t i, size_t *ticks) {
+    size_t start = i;
+    while (i < n && s[i] == '`') i++;
+    *ticks = i - start;
+    while (i < n && s[i] != '\n') {
+        if (s[i] != '`') {
+            i++;
+            continue;
+        }
+        start = i;
+        while (i < n && s[i] == '`') i++;
+        if (i - start == *ticks) return start;
+    }
+    return n;
+}
+
+/* Check just this @ref, even when the statement or proof also cites a work. */
+static void check_doc_ref(const File *file, const char *tag, const char *end) {
+    size_t n = (size_t)(end - tag);
+    for (size_t i = 0; i < n; i++) {
+        if (tag[i] == '%' && !tex_is_escaped(tag, i)) {
+            while (i < n && tag[i] != '\n') i++;
+            continue;
+        }
+        if (tag[i] == '`') {
+            size_t ticks, close = inline_code_close(tag, n, i, &ticks);
+            i = (close < n ? close : i) + ticks - 1;
+            continue;
+        }
+        size_t after;
+        if (tag[i] == '\\' && tex_citation_at(tag, n, i, &after, NULL)) return;
+    }
+    size_t line = 1;
+    for (const char *p = file->data; p < tag; p++) line += *p == '\n';
+    fprintf(stderr, "myne: warning: %s:%zu: @ref contains no citation (such as \\cite or \\citet)\n",
+            file->rel, line);
+}
+
+static LeanDoc lean_doc_parse(const char *s, size_t n, const File *file, int warn_refs) {
     LeanDoc doc = {0};
+    const char *rel = file ? file->rel : NULL;
+    const char *ref_tag = NULL;
     Buf *field = &doc.plain;
     size_t i = 0;
     while (i < n) {
@@ -179,6 +222,10 @@ static LeanDoc lean_doc_parse(const char *s, size_t n, const char *rel) {
         const char *tag = NULL;
         size_t tag_len = 0, value_start = 0;
         if (lean_doc_tag(s + i, end - i, &tag, &tag_len, &value_start)) {
+            if (ref_tag) {
+                check_doc_ref(file, ref_tag, s + i);
+                ref_tag = NULL;
+            }
             doc.annotated = 1;
             /* Metadata from imported hover comments does not apply to this document. */
             if (!rel && (is_review_tag(tag, tag_len) ||
@@ -223,7 +270,12 @@ static LeanDoc lean_doc_parse(const char *s, size_t n, const char *rel) {
                 /* A bare @name takes the next nonblank line as its title. */
                 if (field != &doc.name || field->n) field = NULL;
             } else {
-                field = tag_len == 2 ? &doc.nl : tag_len == 7 ? &doc.formula : &doc.proof;
+                if (tag_len == 3) {
+                    field = &doc.ref;
+                    if (warn_refs) ref_tag = tag;
+                } else {
+                    field = tag_len == 2 ? &doc.nl : tag_len == 7 ? &doc.formula : &doc.proof;
+                }
                 lean_doc_append(field, s + i + value_start, end - i - value_start);
             }
         } else {
@@ -235,6 +287,7 @@ static LeanDoc lean_doc_parse(const char *s, size_t n, const char *rel) {
         }
         i = end < n ? end + 1 : end;
     }
+    if (ref_tag) check_doc_ref(file, ref_tag, s + n);
     return doc;
 }
 
@@ -290,15 +343,22 @@ static void lean_doc_body(Buf *b, LeanDoc *doc, int for_tex) {
         addn(b, doc->proof.s, doc->proof.n);
         if (for_tex) {
             add(b, "\n\\end{proof}\n");
-        } else {
+        } else if (!doc->ref.n) {
             add(b, "\n");
         }
+    }
+    if (!for_tex && doc->ref.n) {
+        if (doc->proof.n || (natural->n && !doc->formula.n)) {
+            add(b, "\\\\\n");
+        }
+        add(b, "\\textit{Source.} ");
+        addn(b, doc->ref.s, doc->ref.n);
     }
 }
 
 
 int lean_doc_hover(Buf *name, Buf *body, const char *text) {
-    LeanDoc doc = lean_doc_parse(text, strlen(text), NULL);
+    LeanDoc doc = lean_doc_parse(text, strlen(text), NULL, 0);
     if (doc.name.n) addn(name, doc.name.s, lean_doc_trimmed_len(&doc.name));
     if (doc.annotated) lean_doc_body(body, &doc, 0);
     int formatted = doc.annotated;
@@ -674,7 +734,7 @@ void flatten(int id, int depth) {
             while (begin < n && isspace((unsigned char)s[begin])) {
                 begin++;
             }
-            LeanDoc doc = lean_doc_parse(s + start, j - start, f->rel);
+            LeanDoc doc = lean_doc_parse(s + start, j - start, f, 0);
             char *hover_name = doc.name.n ? slice(doc.name.s, lean_doc_trimmed_len(&doc.name)) : NULL;
             char *hover_nl = doc.nl.n ? slice(doc.nl.s, lean_doc_trimmed_len(&doc.nl)) : NULL;
             char *hover_formula = doc.formula.n ? slice(doc.formula.s, lean_doc_trimmed_len(&doc.formula)) : NULL;
@@ -883,19 +943,7 @@ static void tex_inline_code(Buf *b, const char *s, size_t n) {
 static void tex_math_text(Buf *b, const char *s, size_t n, int *math_mode) {
     for (size_t i = 0; i < n;) {
         if (!*math_mode && s[i] == '`') {
-            size_t ticks = 1;
-            while (i + ticks < n && s[i + ticks] == '`') ticks++;
-            size_t close = i + ticks;
-            while (close < n) {
-                if (s[close] == '`') {
-                    size_t run = 1;
-                    while (close + run < n && s[close + run] == '`') run++;
-                    if (run == ticks) break;
-                    close += run;
-                } else {
-                    close++;
-                }
-            }
+            size_t ticks, close = inline_code_close(s, n, i, &ticks);
             if (close < n) {
                 tex_inline_code(b, s + i + ticks, close - i - ticks);
                 i = close + ticks;
@@ -1033,6 +1081,39 @@ static void markdown_tex(Buf *b, const char *s, size_t n, int isroot, int *top_h
     }
 }
 
+static void lean_doc_tex_heading(Buf *out, const LeanDoc *doc, const char *environment) {
+    if (!environment && !doc->ref.n) return;
+    int title = environment && (doc->name.n || doc->ref.n);
+    if (environment) {
+        add(out, "\n\\begin{");
+        add(out, environment);
+        ch(out, '}');
+    }
+    if (title) {
+        /* Group the whole heading so neither the literal brackets nor citation
+           options like [p. 12] can close the theorem's optional argument. */
+        add(out, doc->ref.n ? "[{" : "[");
+        if (doc->name.n) addn(out, doc->name.s, lean_doc_trimmed_len(&doc->name));
+        if (doc->name.n && doc->ref.n) ch(out, ' ');
+    }
+    if (doc->ref.n) {
+        int math_mode = 0;
+        size_t len = lean_doc_trimmed_len(&doc->ref);
+        /* Keep the final newline if a comment would swallow the closing brackets. */
+        for (size_t i = len; i && doc->ref.s[i - 1] != '\n'; i--) {
+            if (doc->ref.s[i - 1] == '%' && !tex_is_escaped(doc->ref.s, i - 1)) {
+                len = doc->ref.n;
+                break;
+            }
+        }
+        ch(out, '[');
+        tex_math_text(out, doc->ref.s, len, &math_mode);
+        ch(out, ']');
+    }
+    if (title) add(out, doc->ref.n ? "}]" : "]");
+    ch(out, '\n');
+}
+
 static void lean_doc_labels(Buf *out, const char *source, size_t n, const Buf *custom) {
     size_t custom_len = lean_doc_trimmed_len(custom);
     size_t cursor = 0;
@@ -1106,7 +1187,8 @@ static void translate_lean(File *f, int isroot) {
                 i++;
             }
             size_t begin = i;
-            LeanDoc doc = lean_doc_parse(s + start, j - start, f->rel);
+            /* Translation visits each file once, including for HTML-only builds. */
+            LeanDoc doc = lean_doc_parse(s + start, j - start, f, 1);
             i = capture ? capture->next : lean_code_end(s, n, begin);
             size_t code_end = capture ? capture->end : i;
             int declaration = code_end > begin ?
@@ -1114,17 +1196,8 @@ static void translate_lean(File *f, int isroot) {
             lean_doc_validate_review(&doc, declaration, f->rel);
             if (code_end > begin) {
                 const char *environment = lean_environment(declaration);
+                lean_doc_tex_heading(out, &doc, environment);
                 if (environment) {
-                    add(out, "\n\\begin{");
-                    add(out, environment);
-                    if (doc.name.n) {
-                        size_t name_len = lean_doc_trimmed_len(&doc.name);
-                        add(out, "}[");
-                        addn(out, doc.name.s, name_len);
-                        add(out, "]\n");
-                    } else {
-                        add(out, "}\n");
-                    }
                     f->has_boxes = 1;
                     lean_doc_labels(out, s + begin, code_end - begin, &doc.label);
                 }

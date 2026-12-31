@@ -1,24 +1,22 @@
 #include "myne_internal.h"
 
-static void nav_html(Buf *b, int active) {
-    int root_heading = 7;
-    for (int i = 1; i < npages; i++) {
-        if (!pages[i].appendix_group && pages[i].heading >= 2 &&
-            pages[i].heading < root_heading) {
-            root_heading = pages[i].heading;
+/* Generated appendix pages share their group's heading level. References and
+ * the group itself always start new branches, regardless of indentation. */
+static int nav_child(int parent, int child) {
+    if (pages[parent].appendix_group) return pages[child].appendix;
+    return !pages[parent].references && !pages[child].references &&
+           !pages[child].appendix_group && pages[child].heading > pages[parent].heading;
+}
+
+static void nav_entries(Buf *b, int first, int end, int active, int root_heading) {
+    for (int i = first; i < end;) {
+        int next = i + 1;
+        if (web_collapsible_sidebar) {
+            while (next < end && nav_child(i, next)) next++;
         }
-    }
-    if (root_heading == 7) {
-        root_heading = page_heading_level;
-    }
-    add(b, "<nav class=toc-nav aria-label=\"Table of contents\"><a class=nav-title href=\"index.html\"");
-    if (active == 0 && npages > 1) add(b, " aria-current=\"page\"");
-    ch(b, '>');
-    escape_latex_refs(b, doc_title ? doc_title : "Myne", 0);
-    add(b, "</a>");
-    for (int i = 0; i < npages; i++) {
-        if (!i && npages > 1) {
-            continue;
+        if (next > i + 1) {
+            add(b, i <= active && active < next ? "<details open>" : "<details>");
+            add(b, "<summary>");
         }
         add(b, "<a class=\"");
         if (i == active) {
@@ -53,7 +51,35 @@ static void nav_html(Buf *b, int active) {
         }
         escape_latex_refs(b, pages[i].title, 0);
         add(b, "</a>");
+        if (next > i + 1) {
+            add(b, "</summary><div>");
+            nav_entries(b, i + 1, next, active, root_heading);
+            add(b, "</div></details>");
+        }
+        i = next;
     }
+}
+
+static void nav_html(Buf *b, int active) {
+    int root_heading = 7;
+    for (int i = 1; i < npages; i++) {
+        if (!pages[i].appendix_group && pages[i].heading >= 2 &&
+            pages[i].heading < root_heading) {
+            root_heading = pages[i].heading;
+        }
+    }
+    if (root_heading == 7) {
+        root_heading = page_heading_level;
+    }
+    add(b, "<nav class=toc-nav aria-label=\"Table of contents\"");
+    if (web_collapsible_sidebar) add(b, " id=sidebar");
+    add(b, "><a class=nav-title href=\"index.html\"");
+    if (active == 0 && (npages > 1 || web_collapsible_sidebar)) add(b, " aria-current=\"page\"");
+    ch(b, '>');
+    escape_latex_refs(b, doc_title ? doc_title : "Myne", 0);
+    add(b, "</a>");
+    if (npages > 1) nav_entries(b, 1, npages, active, root_heading);
+    else if (!web_collapsible_sidebar) nav_entries(b, 0, npages, active, root_heading);
     add(b, "</nav>");
 }
 
@@ -142,8 +168,16 @@ static int has_lean_code(void) {
     return 0;
 }
 
-static void header_html(Buf *b, int show_code_toggle) {
-    add(b, "<header class=site-header><a class=site-title href=\"index.html\">");
+static void header_html(Buf *b, int document_page) {
+    add(b, "<header class=site-header>");
+    if (document_page && web_collapsible_sidebar) {
+        add(b, "<button class=\"header-action sidebar-toggle\" type=button hidden "
+               "aria-controls=sidebar aria-expanded=true aria-label=\"Table of contents\">"
+               "<svg aria-hidden=true width=18 height=18 viewBox=\"0 0 18 18\" fill=none "
+               "stroke=currentColor stroke-width=1.5><rect x=1.5 y=2.5 width=15 height=13 rx=2 />"
+               "<path d=\"M7 3v12\" /></svg><span>Contents</span></button>");
+    }
+    add(b, "<a class=site-title href=\"index.html\">");
     escape_latex_refs(b, doc_title ? doc_title : "Myne", 0);
     add(b, "</a><nav class=header-actions aria-label=\"Document actions\">");
     if (!strcmp(format, "both")) {
@@ -156,7 +190,7 @@ static void header_html(Buf *b, int show_code_toggle) {
     if (ndependency_nodes) {
         add(b, "<a class=header-action href=\"dependencies.html\">Dependency graph</a>");
     }
-    if (show_code_toggle && has_lean_code()) {
+    if (document_page && has_lean_code()) {
         add(b, "<button class=\"header-action code-visibility-toggle\" type=button "
                "aria-pressed=\"false\">Hide Lean code</button>");
     }

@@ -350,6 +350,63 @@ document.addEventListener('DOMContentLoaded',()=>{
   }
   if(dependencyGraph)mathOptions.ignoredClasses=['dependency-scroll']; // SVG text cannot contain KaTeX HTML.
   if(window.renderMathInElement)renderMathInElement(document.body,mathOptions);
+  const sidebarToggle=document.querySelector('.sidebar-toggle');
+  if(sidebarToggle){
+    const sidebar=document.getElementById('sidebar');
+    const narrow=matchMedia('(max-width: 1100px)');
+    const key='myne-sidebar:'+sidebar.querySelector('.nav-title').href;
+    const groups=[...sidebar.querySelectorAll('details')];
+    const groupId=group=>group.querySelector('summary a').getAttribute('href');
+    let saved;
+    try{saved=JSON.parse(sessionStorage.getItem(key))}catch(_){}
+    // The generated page already opens its own branch, including on deep links.
+    if(Array.isArray(saved?.open)){
+      for(const group of groups)if(saved.open.includes(groupId(group)))group.open=true;
+    }
+    let desktopOpen=saved?.desktopOpen!==false;
+    let scrollTop=saved?.scrollTop||0;
+    const showSidebar=visible=>{
+      if(!sidebar.hidden)scrollTop=sidebar.scrollTop;
+      sidebar.hidden=!visible;
+      sidebarToggle.setAttribute('aria-expanded',String(visible));
+      if(!visible)return;
+      sidebar.scrollTop=scrollTop;
+      const active=sidebar.querySelector('[aria-current="page"]');
+      if(active?.getClientRects().length){
+        const box=sidebar.getBoundingClientRect(), row=active.getBoundingClientRect();
+        if(row.top<box.top)sidebar.scrollTop+=row.top-box.top;
+        else if(row.bottom>box.bottom)sidebar.scrollTop+=row.bottom-box.bottom;
+      }
+    };
+    sidebar.hidden=true;
+    sidebarToggle.hidden=false;
+    // Header actions can wrap. Place the panel before restoring the current row.
+    const header=sidebarToggle.closest('header');
+    const placeSidebar=()=>{sidebar.style.top=header.offsetHeight+'px';};
+    placeSidebar();
+    new ResizeObserver(placeSidebar).observe(header);
+    showSidebar(!narrow.matches&&desktopOpen);
+    sidebarToggle.addEventListener('click',()=>{
+      if(!narrow.matches)desktopOpen=sidebar.hidden;
+      showSidebar(sidebar.hidden);
+    });
+    narrow.addEventListener('change',()=>showSidebar(!narrow.matches&&desktopOpen));
+    document.addEventListener('click',event=>{
+      if(narrow.matches&&!sidebar.hidden&&!sidebar.contains(event.target)&&!sidebarToggle.contains(event.target))
+        showSidebar(false);
+    });
+    document.addEventListener('keydown',event=>{
+      if(event.key==='Escape'&&narrow.matches&&!sidebar.hidden){
+        showSidebar(false);
+        sidebarToggle.focus();
+      }
+    });
+    window.addEventListener('pagehide',()=>{
+      const open=groups.filter(group=>group.open).map(groupId);
+      if(!sidebar.hidden)scrollTop=sidebar.scrollTop;
+      try{sessionStorage.setItem(key,JSON.stringify({open,desktopOpen,scrollTop}))}catch(_){}
+    });
+  }
   if(hasHints&&window.renderMathInElement)mathHints=window.myneMathHovers?.(document);
   const referenceNotes=[...document.querySelectorAll('.reference-sidenote')];
   if(referenceNotes.length){
