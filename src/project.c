@@ -672,6 +672,10 @@ void load_config(const char *path) {
             if (!config_bool(value, &web_collapsible_sidebar)) {
                 die("collapsibleSidebar must be true or false");
             }
+        } else if (!strcmp(key, "hideProofs")) {
+            if (!config_bool(value, &web_hide_proofs)) {
+                die("hideProofs must be true or false");
+            }
         } else if (!strcmp(key, "showHumanReview")) {
             if (!config_bool(value, &web_show_human_review)) {
                 die("showHumanReview must be true or false");

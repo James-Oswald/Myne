@@ -29,7 +29,8 @@ and Make. The executable is `bin/myne.exe`.
 
 Open the URL printed in the terminal and follow **Completeness**.
 The final corollary links both directions of the equivalence. Try
-**Hide Lean code** to read the mathematical argument by itself, or edit
+**Hide proofs** to keep the Lean statements and fold each proof to `by ...`.
+Use **Hide Lean code** to read the mathematical argument by itself, or edit
 [Logic.lean](../examples/showcase/Chapters/Logic.lean) and save to refresh
 the preview. Press Ctrl+C to stop the server.
 

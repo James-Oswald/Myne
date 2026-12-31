@@ -168,6 +168,13 @@ static int has_lean_code(void) {
     return 0;
 }
 
+static int has_lean_proofs(void) {
+    for (int i = 0; i < npages; i++) {
+        if (pages[i].has_proofs) return 1;
+    }
+    return 0;
+}
+
 static void header_html(Buf *b, int document_page) {
     add(b, "<header class=site-header>");
     if (document_page && web_collapsible_sidebar) {
@@ -191,6 +198,11 @@ static void header_html(Buf *b, int document_page) {
         add(b, "<a class=header-action href=\"dependencies.html\">Dependency graph</a>");
     }
     if (document_page && has_lean_code()) {
+        if (has_lean_proofs()) {
+            add(b, "<button class=\"header-action proof-visibility-toggle\" type=button ");
+            add(b, web_hide_proofs ? "aria-pressed=\"true\">Show proofs</button>"
+                                   : "aria-pressed=\"false\">Hide proofs</button>");
+        }
         add(b, "<button class=\"header-action code-visibility-toggle\" type=button "
                "aria-pressed=\"false\">Hide Lean code</button>");
     }
@@ -389,7 +401,9 @@ void write_html(const char *dir) {
     }
     for (int i = 0; i < npages; i++) {
         Buf html = {0};
-        add(&html, "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta "
+        add(&html, "<!doctype html><html lang=\"en\"");
+        if (web_hide_proofs && has_lean_proofs()) add(&html, " data-hide-proofs=\"true\"");
+        add(&html, "><head><meta charset=\"utf-8\"><meta "
                    "name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>");
         if (pages[i].number) {
             escape(&html, pages[i].number);

@@ -39,6 +39,7 @@ a { color: #295c9a; }
     cursor: pointer;
 }
 .header-action:hover { background: #f7f9fb; }
+.header-action:disabled { opacity: 0.55; cursor: default; }
 
 .toc-nav {
     position: fixed;
@@ -235,6 +236,10 @@ pre {
 
 .lean-doc { padding: 1rem 1.2rem; line-height: 1.65; }
 .lean-doc:empty { display: none; }
+.lean-proof-summary { display: none; }
+:root[data-hide-proofs=true] .lean-proof { display: none; }
+:root[data-hide-proofs=true] .lean-proof-summary { display: inline; white-space: nowrap; }
+.lean-proof-summary:empty::before { content: attr(data-text); }
 .lean-code {
     margin: 0;
     padding: 0.85rem 1.2rem;
@@ -544,10 +549,10 @@ body[data-style=hutter] .lean-code { background: transparent; }
 }
 
 @media (max-width: 700px) {
-    .site-header:has(.sidebar-toggle) { flex-wrap: wrap; gap: 0.5rem; padding: 0.5rem 0.75rem; }
+    .site-header { flex-wrap: wrap; gap: 0.5rem; padding: 0.5rem 0.75rem; }
     .sidebar-toggle span { display: none; }
-    .sidebar-toggle + .site-title { flex: 1; min-width: 40%; overflow-wrap: anywhere; }
-    .sidebar-toggle ~ .header-actions { flex-wrap: wrap; gap: 0.4rem; }
+    .site-title { flex: 1; min-width: 40%; overflow-wrap: anywhere; }
+    .header-actions { flex-wrap: wrap; gap: 0.4rem; }
     body[data-graph-page] { height: auto; min-height: 100dvh; overflow: auto; }
     .dependency-page { min-height: calc(100dvh - 3.5rem); }
     .dependency-scroll { min-height: 55vh; }

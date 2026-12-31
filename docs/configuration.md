@@ -22,6 +22,7 @@ for the full list. In the repository, use `./bin/myne` in place of `myne`.
 | `-o DIR` | Change the output directory. Use an absolute path to write outside the project unambiguously. |
 | `-s STYLE` | Select `plain`, `verso`, `hutter` or a CSS file. |
 | `-C`, `--collapsible-sidebar` | Enable the collapsible sidebar for this HTML build. |
+| `-b`, `--hide-proofs` | Start HTML pages with Lean statements visible and proofs folded to `by ...`. |
 | `-P`, `--pdf` | Run `latexmk` on the TeX root. Requires `tex` or `both`. |
 | `-w`, `--watch` | Rebuild when sources or assets change. |
 | `-S`, `--serve` | Watch, serve HTML on localhost and refresh the browser. Requires `html` or `both`. |
@@ -76,6 +77,7 @@ Set these under `[web]`.
 | `pageHeading` | `"section"` | Deepest heading to start a page. Choose `part`, `chapter`, `section`, `subsection` or `subsubsection`. |
 | `tableOfContents` | `true` | List top-level pages on the title page and immediate children on parent pages. |
 | `collapsibleSidebar` | `false` | Group child pages under expandable headings and add a **Contents** button to show or hide the sidebar. |
+| `hideProofs` | `false` | Start with [Lean proofs folded](#lean-proof-visibility), like `--hide-proofs`. |
 | `darkModeToggle` | `true` | Show the theme switch. The browser remembers the reader's choice across pages. |
 | `showHumanReview` | `true` | Show [review badges](human-review.md) where statuses are recorded. |
 | `analysisLevel` | unset | Select [level 0, 1, 2 or 3](analysis.md#choose-the-analysis-mode) for the project. When set, this replaces `leanHover` and `dependencyGraph`. A command-line level takes precedence. |
@@ -84,6 +86,21 @@ Set these under `[web]`.
 | `leanHover` | `false` | Run Lean for code hovers and proof states, like `-H`. |
 | `appendixHover` | `false` | Include [appendices](analysis.md#appendices) when generating hovers and proof states. This setting alone never starts Lean. |
 | `formulaHover` | `false` | Add experimental hovers to rendered LaTeX when Lean code hovers are enabled. This setting alone never starts Lean. |
+
+### Lean proof visibility
+
+Run `myne --hide-proofs` or set `hideProofs = true` under `[web]` to show
+statements such as `theorem swapAnd (P Q : Prop) : P ∧ Q → Q ∧ P := by ...`.
+This works at every analysis level, including `-a0`. Definitions, instance
+implementations and proofs in prose stay visible. TeX and PDF are unchanged.
+
+Use **Show proofs** and **Hide proofs** to switch views without rebuilding.
+The browser remembers the choice across sections in the same tab. **Hide
+Lean code** hides both statements and proofs. Showing the code again restores
+the previous proof setting.
+
+Folding changes the display only. The HTML includes the original proofs,
+and Myne still uses them to compute dependencies.
 
 ### Collapsible sidebar
 

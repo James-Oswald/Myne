@@ -330,12 +330,42 @@ document.addEventListener('DOMContentLoaded',()=>{
     document.addEventListener('scroll',place,true);
     window.addEventListener('resize',place);
   }
+  const proofVisibilityToggle=document.querySelector('.proof-visibility-toggle');
+  if(proofVisibilityToggle){
+    const root=document.documentElement;
+    const initial=root.dataset.hideProofs==='true';
+    // Keep the reader's choice between sections, scoped to this book and build default.
+    const key='myne-hide-proofs:'+new URL('.',document.baseURI).href+':'+initial;
+    const summaries=document.querySelectorAll('.lean-proof-summary');
+    const showStatementsOnly=hidden=>{
+      root.dataset.hideProofs=String(hidden);
+      summaries.forEach(summary=>{
+        // Keep the placeholder selectable without adding text to expanded source.
+        summary.textContent=hidden?summary.dataset.text:'';
+        if(hidden)dismissWithin(summary.nextElementSibling);
+      });
+      proofVisibilityToggle.setAttribute('aria-pressed',String(hidden));
+      proofVisibilityToggle.textContent=hidden?'Show proofs':'Hide proofs';
+    };
+    let hidden=initial;
+    try{hidden=(sessionStorage.getItem(key)??String(initial))==='true'}catch(_){}
+    showStatementsOnly(hidden);
+    proofVisibilityToggle.addEventListener('click',()=>{
+      const next=root.dataset.hideProofs!=='true';
+      showStatementsOnly(next);
+      try{sessionStorage.setItem(key,String(next))}catch(_){}
+    });
+  }
   const codeVisibilityToggle=document.querySelector('.code-visibility-toggle');
   if(codeVisibilityToggle){
     const applyLeanCodeVisibility=hidden=>{
       if(hidden)document.documentElement.dataset.hideLean='true';
       else delete document.documentElement.dataset.hideLean;
-      document.querySelectorAll('.lean-code').forEach(block=>{block.hidden=hidden;});
+      document.querySelectorAll('.lean-code').forEach(block=>{
+        if(hidden)dismissWithin(block);
+        block.hidden=hidden;
+      });
+      if(proofVisibilityToggle)proofVisibilityToggle.disabled=hidden;
       codeVisibilityToggle.setAttribute('aria-pressed',String(hidden));
       codeVisibilityToggle.textContent=hidden?'Show Lean code':'Hide Lean code';
     };
@@ -433,6 +463,8 @@ document.addEventListener('DOMContentLoaded',()=>{
       });
     };
     updateReferenceNotes();
+    proofVisibilityToggle?.addEventListener('click',updateReferenceNotes);
+    codeVisibilityToggle?.addEventListener('click',updateReferenceNotes);
     if(document.fonts)document.fonts.ready.then(updateReferenceNotes);
     window.addEventListener('load',updateReferenceNotes,{once:true});
     let resizePending=false;

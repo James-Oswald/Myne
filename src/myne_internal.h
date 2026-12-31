@@ -111,7 +111,7 @@ typedef struct {
 typedef struct {
     char *title, *slug, *number;
     Buf body, byline, notes, toc;
-    int toc_count, citation_count;
+    int toc_count, citation_count, has_proofs;
     int part, heading;
     int appendix_group, appendix, references;
 } Page;
@@ -176,7 +176,7 @@ extern char *root, *format, *style, *tex_root, *page_heading, *bibcfg[64];
 extern int nbibcfg;
 extern int live, port, failed, root_index, tex_root_index;
 extern int dark_mode_toggle, page_heading_level, web_table_of_contents, web_collapsible_sidebar;
-extern int web_show_human_review, web_graph_lean_labels;
+extern int web_show_human_review, web_graph_lean_labels, web_hide_proofs;
 extern int web_reference_publication_venue, web_reference_editors;
 extern int web_reference_editors_only_without_authors;
 extern int web_reference_et_al_after;

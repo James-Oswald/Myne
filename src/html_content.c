@@ -1483,6 +1483,8 @@ static size_t lean_code_token(const char *s, size_t n, size_t i, const char **sy
     unsigned char c = s[i];
     if (j > i + 1) {
         *syntax_class = c == '/' || c == '-' ? "comment" : "str";
+        /* Keep CRLF together outside a line comment's closing span. */
+        if (c == '-' && s[j - 1] == '\r') j--;
         return j;
     }
     if (isdigit(c)) {
@@ -1527,6 +1529,96 @@ static size_t lean_code_token(const char *s, size_t n, size_t i, const char **sy
     return j;
 }
 
+/* Captures can contain several declarations and intervening commands. Stop
+   before the next one, keeping its doc comment, attributes and indentation. */
+static int lean_command_at(const char *s, size_t n, int indented) {
+    if (!n) return 0;
+    if ((n >= 2 && *s == '#' && isalpha((unsigned char)s[1])) ||
+        (n >= 2 && !memcmp(s, "@[", 2)) || lean_doc_at(s, n, 0)) return 1;
+    size_t len = 0;
+    while (len < n && !isspace((unsigned char)s[len])) len++;
+    if (lean_declaration_kind(s, len) || lean_modifier(s, len) ||
+        (len == 7 && !memcmp(s, "example", 7))) return 1;
+    if (indented) return 0;
+    static const char *const commands[] = {
+        "axiom", "constant", "namespace", "section", "end", "open", "export",
+        "variable", "universe", "include", "omit", "attribute", "set_option", "notation",
+        "infix", "infixl", "infixr", "prefix", "postfix", "syntax", "macro", "elab", "mutual"
+    };
+    for (size_t i = 0; i < sizeof(commands) / sizeof(*commands); i++) {
+        if (len == strlen(commands[i]) && !memcmp(s, commands[i], len)) return 1;
+    }
+    return 0;
+}
+
+static size_t lean_proof_end(const char *s, size_t n, size_t start, size_t indent) {
+    size_t i = start;
+    while (i < n) {
+        if (s[i] != '\n') {
+            i = lean_skip_non_doc(s, n, i);
+            continue;
+        }
+        size_t line = ++i;
+        while (i < n && (s[i] == ' ' || s[i] == '\t')) i++;
+        if (lean_command_at(s + i, n - i, i - line > indent)) break;
+    }
+    while (i > start && isspace((unsigned char)s[i - 1])) i--;
+    return i;
+}
+
+typedef struct {
+    int statement, depth, lets, match_type;
+    size_t indent;
+} ProofScan;
+
+/* Follow the highlighter's tokens so strings, comments and quoted names
+   stay opaque. A binder default or a let inside the type is not the proof. */
+static int lean_proof_starts(ProofScan *scan, const char *s, size_t n,
+                             size_t i, size_t j, const char *syntax_class) {
+    if (strchr("([{", s[i])) scan->depth++;
+    else if (scan->depth && strchr(")]}", s[i])) scan->depth--;
+    if (scan->depth) return 0;
+    if (syntax_class && !strcmp(syntax_class, "kw")) {
+        size_t len = j - i;
+        int kind = lean_declaration_kind(s + i, len);
+        if (len == 7 && !memcmp(s + i, "example", 7)) kind = LEAN_THEOREM;
+        /* Instances share theorem styling, but can implement operations. */
+        if (len == 8 && !memcmp(s + i, "instance", 8)) kind = LEAN_DEF;
+        if (kind) {
+            scan->statement = kind >= LEAN_LEMMA;
+            scan->lets = 0;
+            scan->match_type = 0;
+            size_t line = i;
+            while (line && s[line - 1] != '\n') line--;
+            scan->indent = 0;
+            while (line + scan->indent < i && isspace((unsigned char)s[line + scan->indent]))
+                scan->indent++;
+        } else if (scan->statement && len == 5 && !memcmp(s + i, "match", 5)) {
+            scan->match_type = 1;
+        } else if (scan->statement && ((len == 3 && !memcmp(s + i, "let", 3)) ||
+                                       (len == 4 && !memcmp(s + i, "have", 4)))) {
+            scan->lets++;
+        }
+        return scan->statement && len == 5 && !memcmp(s + i, "where", 5);
+    }
+    if (!scan->statement) return 0;
+    if (s[i] == ':' && i + 1 < n && s[i + 1] == '=') {
+        if (!scan->lets) return 1;
+        scan->lets--;
+    }
+    /* Equation-style proofs start with a pattern on its own line. */
+    if (!scan->match_type && s[i] == '|' && i + 1 < n && isspace((unsigned char)s[i + 1])) {
+        while (i && (s[i - 1] == ' ' || s[i - 1] == '\t')) i--;
+        return i && s[i - 1] == '\n';
+    }
+    return 0;
+}
+
+static void close_code_hint(Buf *b, CodeHover *hover) {
+    if (hover->value) add(b, "</span>");
+    hover->value = 0;
+}
+
 static void code_html(const char *s, int segment) {
     CodeHover hover = {.file = -1};
     const char *untrimmed = s;
@@ -1542,7 +1634,14 @@ static void code_html(const char *s, int segment) {
         if (formula_hover_enabled) lean_hover_apps(b, hover.file, hover.first, hover.end);
     }
     ch(b, '>');
+    size_t proof_end = 0;
+    ProofScan scan = {.statement = segs[segment].declaration_kind >= LEAN_LEMMA};
     for (size_t i = 0; i < n;) {
+        if (proof_end && i >= proof_end) {
+            close_code_hint(b, &hover);
+            add(b, "</span>");
+            proof_end = 0;
+        }
         for (int j = 0; j < ndependency_nodes; j++) {
             if (dependency_nodes[j].segment == segment && dependency_nodes[j].offset == i) {
                 add(b, "<span class=declaration-anchor id=\"decl-");
@@ -1554,10 +1653,19 @@ static void code_html(const char *s, int segment) {
         }
         const char *syntax_class = NULL;
         size_t j = lean_code_token(s, n, i, &syntax_class);
+        if (!proof_end && lean_proof_starts(&scan, s, n, i, j, syntax_class)) {
+            proof_end = lean_proof_end(s, n, i, scan.indent);
+            scan.statement = 0;
+            close_code_hint(b, &hover);
+            add(b, "<span class=lean-proof-summary data-text=\":= by ...\"></span>"
+                   "<span class=lean-proof>");
+            pages[current].has_proofs = 1;
+        }
         code_text(b, s, i, j, syntax_class, &hover);
         i = j;
     }
-    if (hover.value) add(b, "</span>");
+    close_code_hint(b, &hover);
+    if (proof_end) add(b, "</span>");
     add(b, "</code></pre>");
 }
 
