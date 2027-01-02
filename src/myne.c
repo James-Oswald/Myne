@@ -330,6 +330,7 @@ static const Option options[] = {
     {'A', "--full-analysis", NULL, "Same as -a3."},
     {'j', "--lean-workers", "N", "Use 1 or 2 Lean workers (default 2)."},
     {'n', "--no-cache", NULL, "Skip Lean analysis cache reads and writes."},
+    {'F', "--fresh-lean-workers", NULL, "Restart Lean after each analyzed file (one-shot, one worker)."},
     {'h', "--help", NULL, "Print this help and exit."},
 };
 
@@ -426,6 +427,7 @@ int main(int argc, char **argv) {
             break;
         case 'A': level = 3; break;
         case 'n': lean_cache_enabled = 0; break;
+        case 'F': lean_fresh_workers = 1; break;
         case 'p': {
             char *end;
             errno = 0;
@@ -553,6 +555,10 @@ int main(int argc, char **argv) {
         return 1;
     }
     snprintf(output, sizeof(output), "%s", resolved_output);
+    if (lean_fresh_workers && (watch || lean_workers != 1)) {
+        die("--fresh-lean-workers requires a one-shot build with -j 1");
+        return 1;
+    }
     lean_incremental = watch && lean_cache_enabled;
     unsigned long long previous = watch ? project_fingerprint() ^ lean_watch_environment(0) : 0;
     int compile_pdf = pdf || (watch && !strcmp(format, "both"));

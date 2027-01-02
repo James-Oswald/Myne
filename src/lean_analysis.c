@@ -548,6 +548,26 @@ static void analyze_misses(const int *misses, int count, int with_deps, int cach
         goto finish;
     }
 
+    /* Full recursive analysis of a large project can retain allocator arenas
+     * from earlier files. Opt in to a fresh helper per file; disk records and
+     * the document analysis level are unchanged. This mode is intentionally
+     * serial and not used by watch or ordinary builds. */
+    if (lean_fresh_workers) {
+        for (int i = 0; i < count; i++) {
+            if (!primary.dir && !start_worker(&primary, lake, batch.env)) {
+                batch.bad = i;
+                break;
+            }
+            char *records = analyze_one(&batch, &primary, misses[i]);
+            if (!records) { batch.bad = i; break; }
+            if (i == 0 && bootstrap)
+                primary.environment = batch.env = environment_key(&lake);
+            accept_records(&batch, &primary, i, records);
+            stop_worker(&primary);
+        }
+        goto finish;
+    }
+
     /* In a new workspace, let the first Lake process create the manifest
      * before starting a second Lake process or writing any cache keys. */
     if (bootstrap) {

@@ -160,9 +160,12 @@ def main(argv=None) -> int:
     parser.add_argument("--format", choices=("html", "both"), default="both")
     parser.add_argument("--workers", type=int, choices=(1, 2), default=2)
     parser.add_argument("--no-cache", action="store_true", help="Disable Myne analysis cache, not dependency cache.")
+    parser.add_argument("--fresh-workers", action="store_true", help="Restart the Myne worker for each file; requires --workers 1.")
     parser.add_argument("--timeout", type=positive, default=1800, help="Per-stage timeout, seconds.")
     parser.add_argument("--compile-only", action="store_true", help="Stop after checked Lean build (for benchmarks).")
     a = parser.parse_args(argv)
+    if a.fresh_workers and a.workers != 1:
+        parser.error("--fresh-workers requires --workers 1")
     if sys.platform != "linux":
         parser.error("experimental adapter currently requires Linux")
     try:
@@ -219,6 +222,8 @@ def main(argv=None) -> int:
                 cmd = [myne, "-i", str(project), "-A", "-f", a.format, "-j", str(a.workers), "-o", str(output)]
                 if a.no_cache:
                     cmd.append("--no-cache")
+                if a.fresh_workers:
+                    cmd.append("--fresh-lean-workers")
                 stage("analysis-and-render", [cmd])
             return 0
         finally:

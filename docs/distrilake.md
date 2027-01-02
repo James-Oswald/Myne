@@ -88,3 +88,7 @@ failure is a build failure. Do not use this as the sole release gate: retain
 ordinary Lake CI and any separate axiom/checker policies. DistriLake supports
 Lean-library targets, not arbitrary Lake executable/test/custom targets; the
 freshness check catches unsupported targets instead of hiding them.
+
+### Memory-constrained full analysis
+
+For large projects, `--workers 1 --fresh-workers` restarts the Myne Lean helper after every analyzed file. It is equivalent to direct `myne -A -j 1 --fresh-lean-workers`, and does not lower the analysis level. It trades startup time for reduced retained worker memory; it does not guarantee that an unusually large individual file fits in memory. Use the same option for both benchmark arms. This mode is one-shot only and normal Myne behavior remains unchanged.

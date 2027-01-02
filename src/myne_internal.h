@@ -164,7 +164,7 @@ extern unsigned char *dependency_edge_cache;
 extern int dependency_edge_width, elaborated_dependency_graph;
 extern int web_analysis_level, lean_hover_enabled, lean_hover_depth;
 extern int formula_hover_enabled, appendix_hover_enabled;
-extern int lean_cache_enabled, lean_workers, lean_incremental;
+extern int lean_cache_enabled, lean_workers, lean_incremental, lean_fresh_workers;
 extern Bib bibs[MAX_BIB];
 extern int nbibs, ncites;
 extern Mapping maps[64];
