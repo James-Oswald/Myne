@@ -18,6 +18,7 @@ cd DistriLake
 git checkout b2926fb373bd81bab31dd52b097e6163358bde01
 # Apply the compatibility patch from the Myne checkout before compiling.
 git apply /path/to/myne/tools/distrilake-lean-ir.patch
+git apply /path/to/myne/tools/distrilake-library-srcdir.patch
 cargo build --release --locked --manifest-path distrilake-rs/Cargo.toml -p dlake-cli
 export PATH="$PWD/distrilake-rs/target/release:$PATH"
 ```
@@ -25,6 +26,8 @@ export PATH="$PWD/distrilake-rs/target/release:$PATH"
 The patch transfers `.ir` and `.ir.sig` (and their cached hashes), in addition
 to the upstream bundle, for Lean module-system files. Without them a distributed
 build can report success while the peer's subsequent Lake build is out of date.
+A second compatibility patch respects per-library `srcDir` relative to the package source directory when all libraries share the same resolved root. It refuses differing roots instead of silently constructing the wrong DAG.
+
 Use a fresh `.dlake` profile and fresh build snapshot when switching from an
 unpatched version: old bundle maps cannot be assumed to include these files.
 

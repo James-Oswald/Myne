@@ -1,0 +1,51 @@
+diff --git a/distrilake-rs/crates/dlake-core/src/workspace.rs b/distrilake-rs/crates/dlake-core/src/workspace.rs
+index 7e20ccb..02545b1 100644
+--- a/distrilake-rs/crates/dlake-core/src/workspace.rs
++++ b/distrilake-rs/crates/dlake-core/src/workspace.rs
+@@ -9,7 +9,7 @@
+ use std::path::{Path, PathBuf};
+ use std::process::Command;
+ 
+-use anyhow::{bail, Context, Result};
++use anyhow::{bail, ensure, Context, Result};
+ 
+ /// One `lean_lib` declaration of the lakefile: the modules it contributes to a build.
+ #[derive(Clone, Debug)]
+@@ -733,6 +733,8 @@ fn lakefile_libs(root: &Path) -> Result<Lakefile> {
+             other => strings(other),
+         }
+     }
++    let package_src = root.join(v.get("srcDir").and_then(|d| d.as_str()).unwrap_or("."));
++    let mut shared_src: Option<PathBuf> = None;
+     let mut specs = Vec::new();
+     for lib in v
+         .get("lean_lib")
+@@ -745,6 +747,16 @@ fn lakefile_libs(root: &Path) -> Result<Lakefile> {
+             .and_then(|n| n.as_str())
+             .context("lean_lib without name")?
+             .to_string();
++        // Lake resolves a library's srcDir relative to the package srcDir. The
++        // DAG implementation currently requires one shared source root; reject
++        // genuinely different roots rather than silently discovering the wrong DAG.
++        let lib_src = package_src.join(lib.get("srcDir").and_then(|d| d.as_str()).unwrap_or("."));
++        let lib_src = lib_src.canonicalize().with_context(|| format!("library {name} source root {}", lib_src.display()))?;
++        if let Some(shared) = &shared_src {
++            ensure!(*shared == lib_src, "DistriLake requires a common source directory for all libraries ({} vs {})", shared.display(), lib_src.display());
++        } else {
++            shared_src = Some(lib_src);
++        }
+         let mut o = global.clone();
+         if let Some(t) = lib.get("leanOptions").and_then(|o| o.as_table()) {
+             o.extend(t.clone());
+@@ -762,10 +774,7 @@ fn lakefile_libs(root: &Path) -> Result<Lakefile> {
+             options: flat.into_iter().map(|(k, v)| format!("{k}={v}")).collect(),
+         });
+     }
+-    let src_root = match v.get("srcDir").and_then(|d| d.as_str()) {
+-        Some(d) => root.join(d),
+-        None => root.to_path_buf(),
+-    };
++    let src_root = shared_src.unwrap_or(package_src);
+     Ok(Lakefile {
+         libraries: specs,
+         src_root,
