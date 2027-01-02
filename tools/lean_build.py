@@ -192,6 +192,7 @@ def main(argv=None) -> int:
         def stage(name, commands):
             run_stage(name, commands, project, a.timeout, timings["stages"], run_dir)
         try:
+            pending_seed = None
             if a.backend == "lake":
                 stage("compile", [[lake, "build"]])
             else:
@@ -215,9 +216,11 @@ def main(argv=None) -> int:
                         raise RuntimeError("peers disagree about completed build snapshot")
                     temp = run_dir / "local.dlake"
                     shutil.copyfile(graphs[0], temp)
-                    os.replace(temp, state / "local.dlake")
+                    pending_seed = temp
             # Verify current Lake artifacts; never time an unreported ordinary rebuild as DistriLake.
             stage("lake-current", [[lake, "--no-build", "build"]])
+            if pending_seed is not None:
+                os.replace(pending_seed, state / "local.dlake")
             if not a.compile_only:
                 cmd = [myne, "-i", str(project), "-A", "-f", a.format, "-j", str(a.workers), "-o", str(output)]
                 if a.no_cache:
