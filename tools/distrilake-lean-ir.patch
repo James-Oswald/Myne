@@ -1,0 +1,24 @@
+diff --git a/distrilake-rs/crates/dlake-core/src/workspace.rs b/distrilake-rs/crates/dlake-core/src/workspace.rs
+index d0347f8..7e20ccb 100644
+--- a/distrilake-rs/crates/dlake-core/src/workspace.rs
++++ b/distrilake-rs/crates/dlake-core/src/workspace.rs
+@@ -256,6 +256,8 @@ impl Workspace {
+         let server = self.build.join(format!("lib/lean/{rel}.olean.server"));
+         let private = self.build.join(format!("lib/lean/{rel}.olean.private"));
+         let ilean = self.build.join(format!("lib/lean/{rel}.ilean"));
++        let ir = self.build.join(format!("lib/lean/{rel}.ir"));
++        let ir_sig = self.build.join(format!("lib/lean/{rel}.ir.sig"));
+         let c = self.build.join(format!("ir/{rel}.c"));
+         let trace = self.build.join(format!("lib/lean/{rel}.trace"));
+         let olean = self.build.join(format!("lib/lean/{rel}.olean"));
+@@ -266,6 +268,10 @@ impl Workspace {
+             with_hash(private),
+             ilean.clone(),
+             with_hash(ilean),
++            ir.clone(),
++            with_hash(ir),
++            ir_sig.clone(),
++            with_hash(ir_sig),
+             c.clone(),
+             with_hash(c),
+             trace,

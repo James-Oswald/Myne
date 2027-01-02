@@ -64,6 +64,9 @@ Myne uses `lean` for standalone files and `lake env lean` in a Lake project.
 Build imported modules with `lake build` first. Lean commands can execute
 code. These features apply only to the HTML part of a build.
 
+For experimental distributed prerequisite builds, see [DistriLake prebuild](distrilake.md).
+The same Myne analysis levels still apply.
+
 Use `--lean-analysis=N` for the long form. Bare `--lean-analysis` selects
 level 1 and `--full-analysis` selects level 3. If you give several levels,
 the last one wins. To enable just one feature, use either of these flags.
