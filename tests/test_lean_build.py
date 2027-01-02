@@ -37,8 +37,11 @@ if name == "lake" and args[:2] == ["env", "lean"]:
     print(root)
 elif name == "distrilake" and args[0] == "profile":
     pathlib.Path(args[args.index("--out")+1]).write_text('{}')
-elif name == "distrilake" and args[0] == "build" and os.getenv("FAIL_BUILD"):
-    sys.exit(8)
+elif name == "distrilake" and args[0] == "build":
+    if os.getenv("FAIL_BUILD"):
+        sys.exit(8)
+    config = tomllib.loads(pathlib.Path(args[1]).read_text())
+    pathlib.Path(config["lean_dag"]).write_text('{"completed": true}')
 elif name == "lake" and args == ["--no-build", "build"] and os.getenv("FAIL_CURRENT"):
     sys.exit(3)
 '''
@@ -90,6 +93,7 @@ elif name == "lake" and args == ["--no-build", "build"] and os.getenv("FAIL_CURR
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(calls[-1], ["lake", "--no-build", "build"])
         self.assertFalse(any(c[0] == "myne" or c == ["lake", "build"] for c in calls))
+        self.assertEqual(json.loads((self.project / ".lake/myne-distrilake/local.dlake").read_text()), {})
 
     def test_wrong_config_project_rejected_before_network(self):
         cfg = self.root / "wrong.toml"
